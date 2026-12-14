@@ -6,7 +6,7 @@ using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 
-// MVP: guarded launcher + NTFS execute-permission lock. Direct EXE launches are
+// Guarded launcher + NTFS execute-permission lock. Direct EXE launches are
 // blocked for standard Users only while the target is locked (explicit Deny RX
 // ACE); owners/admins can still change ACLs, and copies of the file elsewhere
 // are unaffected. Permission changes require Windows elevation (UAC): if this
@@ -301,5 +301,5 @@ internal static class Program
             if (!char.IsControl(key.KeyChar)) sb.Append(key.KeyChar);
         }
     }
-    private static void Usage() => Console.WriteLine("ExeGuard MVP (passcode + hash + NTFS execute-permission lock)\n  ExeGuard register <path-to-exe>\n  ExeGuard status\n  ExeGuard run <minutes: 1..1440>\n  ExeGuard allow <path-to-exe>   (grant execute to Users; Windows admin prompt)\n  ExeGuard deny <path-to-exe>    (revoke execute for Users; Windows admin prompt)\nWARNING: While locked, standard Users cannot execute the target; owners/admins can still change ACLs. This is NOT an administrator-resistant lock.");
+    private static void Usage() => Console.WriteLine("ExeGuard (passcode + hash + NTFS execute-permission lock)\n  ExeGuard register <path-to-exe>\n  ExeGuard status\n  ExeGuard run <minutes: 1..1440>\n  ExeGuard allow <path-to-exe>   (grant execute to Users; Windows admin prompt)\n  ExeGuard deny <path-to-exe>    (revoke execute for Users; Windows admin prompt)\nWARNING: While locked, standard Users cannot execute the target; owners/admins can still change ACLs. This is NOT an administrator-resistant lock.");
 }

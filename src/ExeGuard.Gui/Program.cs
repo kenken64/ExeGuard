@@ -556,7 +556,7 @@ internal sealed class MainForm : Form
 
     public MainForm()
     {
-        Text = "ExeGuard MVP (launcher-only)";
+        Text = "ExeGuard (launcher-only)";
         Font = new Font("Segoe UI", 9F);
         ClientSize = new Size(700, 680);
         MinimumSize = new Size(700, 680);
@@ -598,7 +598,7 @@ internal sealed class MainForm : Form
 
         var subtitle = new SkinLabel
         {
-            Text = "MVP  •  permission console",
+            Text = "permission console",
             Font = new Font("Segoe UI", 8F),
             ForeColor = Color.FromArgb(157, 255, 87),
             Location = new Point(37, 32),

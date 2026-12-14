@@ -1,4 +1,4 @@
-# ExeGuard MVP — Windows 11 / .NET 10
+# ExeGuard — Windows 11 / .NET 10
 
 ## Important security limitation
 This is a **launcher + NTFS permission-lock proof of concept**, NOT a Windows
@@ -98,7 +98,7 @@ the existing passcode, or an administrator running `ExeGuard allow`.
 3. Use a Windows-supported execution-control policy (App Control for Business / WDAC),
    test policy deployment, rollback and recovery in a VM. Do not rely on filenames alone.
 4. Add signed binary identity verification and protected policy configuration.
-5. Harden the desktop UI (MVP GUI included), add tests, audit logging, installer signing, and policy tests.
+5. Harden the desktop UI (GUI included), add tests, audit logging, installer signing, and policy tests.
 6. For administrator-resistant deployments, centrally manage WDAC, Secure Boot, BitLocker,
    and administrator privileges; local admin + physical access cannot be absolutely defeated.
 

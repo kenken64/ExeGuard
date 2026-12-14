@@ -1,7 +1,7 @@
-#define MyAppVersion "0.4.1"
+#define MyAppVersion "0.4.2"
 [Setup]
 AppId={{A7BBDA5B-BAC0-4CDA-8842-7D0B9B4476E8}
-AppName=ExeGuard MVP
+AppName=ExeGuard
 AppVersion={#MyAppVersion}
 DefaultDirName={autopf}\ExeGuard
 DefaultGroupName=ExeGuard
