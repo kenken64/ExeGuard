@@ -182,6 +182,46 @@ internal static class SkinPaint
         path.CloseFigure();
         return path;
     }
+
+    // Fills a control's full rectangle with whatever its parent surface looks
+    // like there (LCD gradient + scanlines / form metal / solid group colour).
+    // Rounded skin buttons paint this first so their corners show the parent
+    // surface seamlessly instead of a black/default background.
+    internal static void PaintParentBackground(Graphics g, Control control)
+    {
+        if (control.Parent is LcdPanel)
+        {
+            Size parentSize = control.Parent.ClientSize;
+            var state = g.Save();
+            g.TranslateTransform(-control.Left, -control.Top);
+            using (var brush = new LinearGradientBrush(control.Parent.ClientRectangle,
+                Color.FromArgb(82, 178, 26), Color.FromArgb(10, 42, 3), LinearGradientMode.Vertical))
+                g.FillRectangle(brush, control.Parent.ClientRectangle);
+            using (var glow = new SolidBrush(Color.FromArgb(26, 190, 255, 90)))
+            {
+                var glowRect = new Rectangle(parentSize.Width / 4, -parentSize.Height / 3,
+                    parentSize.Width / 2, parentSize.Height * 2 / 3);
+                g.FillEllipse(glow, glowRect);
+            }
+            g.Restore(state);
+            using var scan = new Pen(Color.FromArgb(36, 0, 0, 0));
+            for (int parentY = (control.Top / 3 + 1) * 3; parentY < control.Top + control.Height; parentY += 3)
+                g.DrawLine(scan, 0, parentY - control.Top, control.Width, parentY - control.Top);
+            return;
+        }
+        if (control.Parent is Form)
+        {
+            var state = g.Save();
+            g.TranslateTransform(-control.Left, -control.Top);
+            using (var brush = new LinearGradientBrush(control.Parent.ClientRectangle,
+                Color.FromArgb(112, 118, 124), Color.FromArgb(22, 24, 27), LinearGradientMode.Vertical))
+                g.FillRectangle(brush, control.Parent.ClientRectangle);
+            g.Restore(state);
+            return;
+        }
+        using (var brush = new SolidBrush(control.Parent?.BackColor ?? control.BackColor))
+            g.FillRectangle(brush, control.ClientRectangle);
+    }
 }
 
 // Dark-green LCD readout label with a soft glow. Its background replicates
@@ -311,7 +351,11 @@ internal sealed class SkinButton : Button
         FlatStyle = FlatStyle.Flat;
         ForeColor = Color.FromArgb(222, 255, 190);
         Font = new Font("Segoe UI", 9F, FontStyle.Bold);
+        DoubleBuffered = true;
     }
+
+    protected override void OnPaintBackground(PaintEventArgs e) =>
+        SkinPaint.PaintParentBackground(e.Graphics, this);
 
     protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
     protected override void OnMouseLeave(EventArgs e) { _hover = false; _pressed = false; Invalidate(); base.OnMouseLeave(e); }
@@ -337,19 +381,26 @@ internal sealed class SkinButton : Button
             top = _pressed ? Color.FromArgb(70, 74, 80) : _hover ? Color.FromArgb(118, 124, 131) : Color.FromArgb(96, 101, 108);
             bottom = Color.FromArgb(24, 26, 29);
         }
-        using (var path = SkinPaint.RoundedRect(rect, 11))
+        if (!Enabled)
+        {
+            top = Color.FromArgb(66, 68, 66);
+            bottom = Color.FromArgb(32, 34, 32);
+        }
+        SkinPaint.PaintParentBackground(g, this); // seamless corners, no black box
+        using (var path = SkinPaint.RoundedRect(rect, Math.Min(13, rect.Height / 2)))
         {
             using (var brush = new LinearGradientBrush(rect, top, bottom, LinearGradientMode.Vertical))
                 g.FillPath(brush, path);
             var hl = new Rectangle(rect.X + 3, rect.Y + 2, rect.Width - 6, rect.Height / 2);
             using (var hlPath = SkinPaint.RoundedRect(hl, 8))
-            using (var hlBrush = new SolidBrush(Color.FromArgb(64, 255, 255, 255)))
+            using (var hlBrush = new LinearGradientBrush(hl,
+                Color.FromArgb(75, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), LinearGradientMode.Vertical))
                 g.FillPath(hlBrush, hlPath);
             using (var pen = new Pen(_focused ? Color.FromArgb(255, 240, 170) : Color.FromArgb(190, 0, 0, 0), _focused ? 2f : 1f))
                 g.DrawPath(pen, path);
         }
         var textRect = new Rectangle(rect.X, rect.Y + (_pressed ? 1 : 0), rect.Width, rect.Height);
-        TextRenderer.DrawText(g, Text, Font, textRect, ForeColor,
+        TextRenderer.DrawText(g, Text, Font, textRect, Enabled ? ForeColor : Color.FromArgb(148, 153, 148),
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
     }
 }
@@ -367,7 +418,11 @@ internal sealed class SkinRoundButton : Button
         FlatStyle = FlatStyle.Flat;
         ForeColor = Color.White;
         Font = new Font("Segoe UI", 10F, FontStyle.Bold);
+        DoubleBuffered = true;
     }
+
+    protected override void OnPaintBackground(PaintEventArgs e) =>
+        SkinPaint.PaintParentBackground(e.Graphics, this);
 
     protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
     protected override void OnMouseLeave(EventArgs e) { _hover = false; _pressed = false; Invalidate(); base.OnMouseLeave(e); }
@@ -384,6 +439,7 @@ internal sealed class SkinRoundButton : Button
             ? (_hover ? Color.FromArgb(255, 150, 130) : Color.FromArgb(232, 96, 74))
             : (_hover ? Color.FromArgb(255, 225, 140) : Color.FromArgb(240, 196, 70));
         Color bottom = Danger ? Color.FromArgb(140, 18, 4) : Color.FromArgb(146, 96, 6);
+        SkinPaint.PaintParentBackground(g, this); // seamless corners, no black box
         using (var brush = new LinearGradientBrush(rect, top, bottom, LinearGradientMode.Vertical))
             g.FillEllipse(brush, rect);
         var hl = new Rectangle(rect.X + rect.Width / 5, rect.Y + rect.Height / 10, rect.Width / 3, rect.Height / 4);
