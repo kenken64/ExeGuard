@@ -1,0 +1,20 @@
+#define MyAppVersion "0.1.0"
+[Setup]
+AppId={{A7BBDA5B-BAC0-4CDA-8842-7D0B9B4476E8}
+AppName=ExeGuard MVP
+AppVersion={#MyAppVersion}
+DefaultDirName={autopf}\ExeGuard
+DefaultGroupName=ExeGuard
+OutputDir=..\dist
+OutputBaseFilename=ExeGuard-Setup
+Compression=lzma2
+SolidCompression=yes
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+PrivilegesRequired=admin
+UninstallDisplayIcon={app}\ExeGuard.exe
+[Files]
+Source: "..\publish\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
+[Icons]
+Name: "{group}\ExeGuard Command Prompt"; Filename: "{cmd}"; Parameters: "/k cd /d ""{app}"""
+Name: "{group}\Uninstall ExeGuard"; Filename: "{uninstallexe}"
