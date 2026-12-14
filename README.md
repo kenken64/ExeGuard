@@ -44,7 +44,11 @@ Open the installed **ExeGuard** Start-menu shortcut (`ExeGuardGui.exe`). Browse 
 `.exe`, set a passcode, click **Register**, then enter the passcode and minutes and
 click **Run**. A countdown shows the time remaining; **Stop / Terminate now** kills the
 process tree immediately; **Lock now (revoke execute)** re-locks the target (with the
-passcode, or immediately if a session is running). The GUI uses the same
+passcode, or immediately if a session is running). Passcode boxes cannot be copied to
+the clipboard (Ctrl+C/Ctrl+X are blocked) and are cleared whenever a session
+stops/terminates/expires or an attempt fails. The GUI uses a Sonique-style
+skin (brushed-metal bezel, green LCD screen, glossy buttons; borderless and
+draggable by its top bezel, with round minimize/close buttons). The GUI uses the same
 `%LocalAppData%\ExeGuard\config.json` as the CLI, so registrations are shared.
 
 ## Execute-permission lock and the Windows admin prompt
