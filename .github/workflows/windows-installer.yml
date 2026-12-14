@@ -3,6 +3,9 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
+    tags: ['v*']
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: windows-latest
@@ -30,6 +33,11 @@ jobs:
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\ExeGuard.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (!(Test-Path 'dist\ExeGuard-Setup.exe')) { throw 'Installer was not produced: dist\ExeGuard-Setup.exe' }
+      - name: Create portable zip
+        shell: pwsh
+        run: |
+          Compress-Archive -LiteralPath @('publish\ExeGuard.exe', 'publish-gui\ExeGuardGui.exe', 'publish-hello\HelloWorld.exe') -DestinationPath 'dist\ExeGuard-Portable.zip' -CompressionLevel Optimal
+          if (!(Test-Path 'dist\ExeGuard-Portable.zip')) { throw 'Portable zip was not created' }
       - uses: actions/upload-artifact@v4
         with:
           name: ExeGuard-Setup
@@ -37,6 +45,28 @@ jobs:
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
+          name: ExeGuard-Portable
+          path: dist/ExeGuard-Portable.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
           name: HelloWorld-test
           path: publish-hello/HelloWorld.exe
           if-no-files-found: error
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $assets = @('dist/ExeGuard-Setup.exe', 'dist/ExeGuard-Portable.zip', 'publish-hello/HelloWorld.exe')
+          $notes = "ExeGuard MVP (launcher-only proof of concept). WARNING: Direct EXE execution is NOT blocked - anyone can run HelloWorld.exe (or any registered EXE) directly; ExeGuard only launches it after passcode/SHA-256 checks and terminates its process tree at the chosen expiry. Assets: ExeGuard-Setup.exe = installer (GUI + CLI + HelloWorld); ExeGuard-Portable.zip = same three EXEs, no install (run ExeGuardGui.exe); HelloWorld.exe = standalone harmless test target (prints Hello, World! ticks and stays running). Test: register HelloWorld.exe in the GUI, Run for 1 minute, watch it terminate at expiry."
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $assets --clobber
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } else {
+            gh release create $tag $assets --title "ExeGuard MVP $tag" --notes $notes
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
