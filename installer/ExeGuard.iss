@@ -15,6 +15,9 @@ PrivilegesRequired=admin
 UninstallDisplayIcon={app}\ExeGuard.exe
 [Files]
 Source: "..\publish\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
+Source: "..\publish-gui\ExeGuardGui.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\publish-hello\HelloWorld.exe"; DestDir: "{app}"; Flags: ignoreversion
 [Icons]
+Name: "{group}\ExeGuard"; Filename: "{app}\ExeGuardGui.exe"
 Name: "{group}\ExeGuard Command Prompt"; Filename: "{cmd}"; Parameters: "/k cd /d ""{app}"""
 Name: "{group}\Uninstall ExeGuard"; Filename: "{uninstallexe}"

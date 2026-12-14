@@ -1,6 +1,8 @@
 bin/
 obj/
 publish/
+publish-gui/
+publish-hello/
 dist/
 *.user
 .vs/

@@ -11,12 +11,32 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
-      - name: Publish self-contained executable
+      - name: Publish self-contained executable (CLI)
         run: dotnet publish src/ExeGuard/ExeGuard.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o publish
-      - name: Compile installer
-        run: '& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\ExeGuard.iss'
+      - name: Publish GUI executable
+        run: dotnet publish src/ExeGuard.Gui/ExeGuard.Gui.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o publish-gui
+      - name: Publish HelloWorld test executable
+        run: dotnet publish src/HelloWorld/HelloWorld.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o publish-hello
+      - name: Verify published executables exist
         shell: pwsh
+        run: |
+          foreach ($f in @('publish\ExeGuard.exe', 'publish-gui\ExeGuardGui.exe', 'publish-hello\HelloWorld.exe')) {
+            if (!(Test-Path $f)) { throw "Missing published file: $f" }
+            Write-Host "OK $f ($((Get-Item $f).Length) bytes)"
+          }
+      - name: Compile installer
+        shell: pwsh
+        run: |
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\ExeGuard.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (!(Test-Path 'dist\ExeGuard-Setup.exe')) { throw 'Installer was not produced: dist\ExeGuard-Setup.exe' }
       - uses: actions/upload-artifact@v4
         with:
           name: ExeGuard-Setup
           path: dist/ExeGuard-Setup.exe
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HelloWorld-test
+          path: publish-hello/HelloWorld.exe
+          if-no-files-found: error
