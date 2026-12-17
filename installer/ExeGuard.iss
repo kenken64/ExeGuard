@@ -1,4 +1,4 @@
-#define MyAppVersion "0.4.2"
+#define MyAppVersion "0.4.3"
 [Setup]
 AppId={{A7BBDA5B-BAC0-4CDA-8842-7D0B9B4476E8}
 AppName=ExeGuard

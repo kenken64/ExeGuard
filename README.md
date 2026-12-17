@@ -40,24 +40,58 @@ terminates the process tree and revokes execute permission again. Keep the
 ExeGuard window/console open for the whole session.
 
 ## GUI usage
-Open the installed **ExeGuard** Start-menu shortcut (`ExeGuardGui.exe`). Browse to an
-`.exe`, set a passcode, click **Register**, then enter the passcode and minutes and
-click **Run**. A countdown shows the time remaining; **Stop / Terminate now** kills the
-process tree immediately; **Lock now (revoke execute)** re-locks the target (with the
-passcode, or immediately if a session is running). Passcode boxes cannot be copied to
-the clipboard (Ctrl+C/Ctrl+X are blocked) and are cleared whenever a session
-stops/terminates/expires or an attempt fails. The GUI uses a Sonique-style
-skin (brushed-metal bezel, green LCD screen, glossy buttons; borderless and
-draggable by its top bezel, with round minimize/close buttons). The GUI uses the same
-`%LocalAppData%\ExeGuard\config.json` as the CLI, so registrations are shared.
+Open **ExeGuard** from the Start menu or run the standalone `ExeGuardGui.exe`.
+For a new registration, browse to an EXE, enter and confirm a passcode of at
+least 8 characters, then click **Register**. This locks the EXE. ExeGuard
+stores one registration per Windows account. Unlock the old EXE before
+registering a different one.
+
+For an existing registration, check the target path and enter the current
+passcode in **Registered EXE**. Approve the Windows administrator prompts.
+The passcode fields block copying and cutting. Clicking **Unlock** clears
+all three fields, including after a failed attempt. The saved hash stays
+in place for future use.
+
+| Action | Result |
+| --- | --- |
+| **Unlock** | Restores direct access without launching the EXE or starting a timer. Access continues after closing ExeGuard. |
+| **Lock now** | Restricts direct access again. During a timed session it stops the session immediately without asking for the passcode again. |
+| **Run** | Starts a timed session for the chosen minutes. ExeGuard requests a new lock when the EXE exits, the timer expires or you stop the session. |
+| **Stop / Terminate now** | Terminates the timed session's process tree. |
+
+**Unlock** and **Run** check the passcode before requesting access. Since the
+lock also blocks reading, ExeGuard checks the registered SHA-256 after access
+is granted. If verification fails, approve the second prompt to lock the file
+again. Check **Refresh status** to confirm the resulting permission.
+
+## Upgrades, passcodes and recovery
+
+The GUI and CLI share `%LOCALAPPDATA%\ExeGuard\config.json`. It contains the
+registered path, EXE hash, salt, iteration count and passcode hash. Replacing
+`ExeGuardGui.exe` keeps this registration. On a machine with a locked EXE,
+open the updated GUI under the original Windows account and use **Unlock**.
+Leave the registered EXE and its configuration in place.
+
+- To **change a passcode**, unlock with the existing passcode, then enter and
+  confirm a new one under **Register**. Registering locks the EXE again.
+- An **incorrect passcode** leaves permissions unchanged. Check the selected
+  account and target before retrying.
+- If the **configuration is missing or damaged**, the Windows lock can remain
+  in effect. Restore a valid backup of that account's `config.json` and click
+  **Refresh status**. A damaged hash that still has the expected format can
+  look like a wrong passcode.
+- If you **lost the passcode or have no usable backup**, a Windows administrator
+  can restore access using the existing `ExeGuard allow` command below with
+  the exact path to the affected EXE. This grants direct access to Users.
+  Verify the file before registering it again with a new passcode.
 
 ## Execute-permission lock and the Windows admin prompt
 Registering a target also **locks** it: ExeGuard adds an explicit `Deny RX`
 (read+execute) ACE for `BUILTIN\Users` on the EXE (NTFS only, via `icacls`).
 While locked, double-clicking the EXE as a standard user fails with
-"Access is denied". **Run** reverses this — but only after the ExeGuard
-passcode checks out, and only through the standard Windows elevation prompt:
-ExeGuard relaunches a tiny hidden helper with the `runas` verb, so **Windows
+"Access is denied". **Run** and **Unlock** request access after verifying
+the ExeGuard passcode. When elevation is needed, ExeGuard relaunches a hidden
+helper with the `runas` verb, so **Windows
 itself** asks for administrator approval (if you are signed in as a standard
 user, it asks for an administrator password; if you sign in as an administrator,
 Windows 11 shows a Yes/No consent prompt unless your UAC policy is set to
@@ -71,10 +105,9 @@ Manual equivalents (each triggers the same Windows prompt):
     ExeGuard allow "C:\path\target.exe"   (grant execute to Users)
     ExeGuard deny  "C:\path\target.exe"   (revoke execute for Users)
 
-`ExeGuard status` / the GUI status box shows `Execute permission: Locked /
-Allowed / Default|Unknown`. Note: re-registering an already-locked target
-fails (ExeGuard cannot read it to hash it) — unlock it first via **Run** with
-the existing passcode, or an administrator running `ExeGuard allow`.
+`ExeGuard status` and the GUI show the execute permission as `Locked`,
+`Allowed`, `Default/inherited` or `Unknown`. Re-registering a locked target
+fails because ExeGuard cannot read it to calculate the hash.
 
 ## HelloWorld test target
 `HelloWorld.exe` is a harmless test program (prints "Hello, World!" and a tick every
@@ -88,7 +121,12 @@ the existing passcode, or an administrator running `ExeGuard allow`.
    (for standard Users — if the file is in your own folder you are its owner
    and can restore its ACL yourself in Explorer; the installed
    `Program Files` copy is the stricter test).
-2. Enter the passcode, set **1 minute**, **Run**, approve the Windows prompt.
+2. Try **Unlock** with an incorrect passcode. Confirm the file remains locked.
+   Enter the correct passcode and click **Unlock**. Approve the Windows prompt.
+   Verify **Allowed**, no countdown and no new HelloWorld process. Close
+   ExeGuard and double-click HelloWorld to confirm it runs directly. Close
+   HelloWorld, reopen ExeGuard and use the passcode with **Lock now**.
+3. Enter the passcode, set **1 minute**, **Run**, approve the Windows prompt.
    HelloWorld starts ticking; at expiry ExeGuard terminates it and locks it
    again (approve the prompt). Try **Stop** and **Lock now** too.
 

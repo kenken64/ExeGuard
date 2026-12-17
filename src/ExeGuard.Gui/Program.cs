@@ -14,20 +14,31 @@ using System.Windows.Forms;
 // GUI counterpart of the ExeGuard console launcher. Uses the exact same
 // %LocalAppData%\ExeGuard\config.json format, so configurations registered
 // here show up in `ExeGuard status` and vice versa.
-// Permission lock: Register revokes ReadAndExecute for Users; Run (after
-// passcode + SHA-256 checks) grants it back; session end (expiry/stop)
-// revokes it again. Every ACL change is made by a hidden elevated helper
+// Register revokes ReadAndExecute for Users. Run and Unlock check the
+// passcode, grant access and verify SHA-256. Only Run starts a timed
+// session and revokes access at its end. ACL changes use an elevated helper
 // relaunched through the standard Windows UAC "runas" verb - Windows itself
 // prompts for admin credentials/consent; ExeGuard never sees the password.
 // Limitations: owners/admins can still change ACLs themselves, copies of the
 // EXE elsewhere are unaffected, and this needs NTFS.
 internal sealed class Configuration
 {
+    public const int PasscodeIterations = 600_000;
     public string TargetPath { get; set; } = "";
     public string Sha256 { get; set; } = "";
     public string Salt { get; set; } = "";
     public string PasswordHash { get; set; } = "";
-    public int Iterations { get; set; } = 600_000;
+    public int Iterations { get; set; } = PasscodeIterations;
+
+    // Validate the registration before asking Windows to change permissions.
+    internal bool IsValid() =>
+        !string.IsNullOrWhiteSpace(TargetPath) && Path.IsPathFullyQualified(TargetPath) &&
+        TargetPath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
+        Sha256 is { Length: 64 } && Sha256.All(char.IsAsciiHexDigit) &&
+        Iterations == PasscodeIterations && IsEncodedKey(Salt) && IsEncodedKey(PasswordHash);
+
+    private static bool IsEncodedKey(string value) =>
+        value != null && Convert.TryFromBase64String(value, stackalloc byte[32], out int size) && size == 32;
 }
 
 internal static class PermissionHelper
@@ -101,7 +112,7 @@ internal static class PermissionHelper
             if (exitCode != 0) return false;
             string state = GetState(path);
             return allowExecute
-                ? !state.StartsWith("Locked", StringComparison.Ordinal)
+                ? state.StartsWith("Allowed", StringComparison.Ordinal)
                 : state.StartsWith("Locked", StringComparison.Ordinal);
         }
         catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
@@ -149,7 +160,7 @@ internal static class PermissionHelper
 
     private static int RunIcaclsCore(string path, params string[] args)
     {
-        var startInfo = new ProcessStartInfo("icacls.exe")
+        var startInfo = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "icacls.exe"))
         {
             UseShellExecute = false,
             RedirectStandardOutput = true,
@@ -538,7 +549,8 @@ internal sealed class MainForm : Form
     private readonly NoCopyPasswordTextBox _runPasscode = new();
     private readonly SkinButton _runButton = new() { Text = "Run", GlowGreen = true };
     private readonly SkinButton _stopButton = new() { Text = "Stop / Terminate now", Enabled = false };
-    private readonly SkinButton _lockButton = new() { Text = "Lock now (revoke execute)" };
+    private readonly SkinButton _unlockButton = new() { Text = "Unlock" };
+    private readonly SkinButton _lockButton = new() { Text = "Lock now" };
     private readonly SkinLabel _runStatusLabel = new();
     private readonly TextBox _log = new()
     {
@@ -549,8 +561,6 @@ internal sealed class MainForm : Form
     private readonly System.Windows.Forms.Timer _countdownTimer = new() { Interval = 250 };
     private Process? _runningProcess;
     private DateTime _expiryUtc;
-    private bool _sessionGranted;
-    private string _sessionTargetPath = "";
     private Point _dragStart;
     private bool _dragging;
 
@@ -578,6 +588,7 @@ internal sealed class MainForm : Form
         _runPasscode.Name = "RunPasscodeTextBox";
         _runButton.Name = "RunButton";
         _stopButton.Name = "StopButton";
+        _unlockButton.Name = "UnlockButton";
         _lockButton.Name = "LockNowButton";
         _runStatusLabel.Name = "RunStatusLabel";
         _log.Name = "LogTextBox";
@@ -702,33 +713,48 @@ internal sealed class MainForm : Form
 
         var runGroup = new GroupBox
         {
-            Text = "Run / Lock (passcode + hash checked; permission changes need Windows admin approval)",
+            Text = "Registered EXE (Windows may ask for administrator approval)",
             Location = new Point(12, 316),
             Size = new Size(636, 140),
             BackColor = Color.FromArgb(11, 52, 5),
             ForeColor = Color.FromArgb(201, 255, 157),
             Font = new Font("Segoe UI", 9F, FontStyle.Bold)
         };
-        runGroup.Controls.Add(new SkinLabel { Text = "Minutes (1-1440):", Location = new Point(12, 26), AutoSize = true });
-        _minutes.Location = new Point(120, 24);
-        _minutes.Size = new Size(80, 23);
-        runGroup.Controls.Add(_minutes);
-        runGroup.Controls.Add(new SkinLabel { Text = "Passcode:", Location = new Point(12, 56), AutoSize = true });
-        _runPasscode.Location = new Point(120, 54);
-        _runPasscode.Size = new Size(300, 23);
+        runGroup.Controls.Add(new SkinLabel { Text = "Passcode:", Location = new Point(12, 28), AutoSize = true });
+        _runPasscode.Location = new Point(90, 26);
+        _runPasscode.Size = new Size(306, 23);
         runGroup.Controls.Add(_runPasscode);
-        _runButton.Location = new Point(432, 24);
-        _runButton.Size = new Size(180, 27);
-        _runButton.Click += OnRunClick;
-        runGroup.Controls.Add(_runButton);
-        _stopButton.Location = new Point(432, 58);
-        _stopButton.Size = new Size(180, 27);
-        _stopButton.Click += OnStopClick;
-        runGroup.Controls.Add(_stopButton);
-        _lockButton.Location = new Point(432, 92);
-        _lockButton.Size = new Size(180, 27);
+        runGroup.Controls.Add(new SkinLabel { Text = "Minutes for Run:", Location = new Point(420, 28), AutoSize = true });
+        _minutes.Location = new Point(534, 26);
+        _minutes.Size = new Size(90, 23);
+        runGroup.Controls.Add(_minutes);
+
+        _unlockButton.Location = new Point(12, 62);
+        _unlockButton.Size = new Size(144, 30);
+        _unlockButton.Click += async (_, _) => await GrantAccessAsync(launch: false);
+        runGroup.Controls.Add(_unlockButton);
+        _lockButton.Location = new Point(164, 62);
+        _lockButton.Size = new Size(144, 30);
         _lockButton.Click += OnLockNowClick;
         runGroup.Controls.Add(_lockButton);
+        _runButton.Location = new Point(328, 62);
+        _runButton.Size = new Size(108, 30);
+        _runButton.Click += async (_, _) => await GrantAccessAsync(launch: true);
+        runGroup.Controls.Add(_runButton);
+        _stopButton.Location = new Point(444, 62);
+        _stopButton.Size = new Size(180, 30);
+        _stopButton.Click += OnStopClick;
+        runGroup.Controls.Add(_stopButton);
+        runGroup.Controls.Add(new SkinLabel
+        {
+            Text = "Unlock allows direct access until you lock again.",
+            Location = new Point(12, 102), Size = new Size(300, 24), Font = Font
+        });
+        runGroup.Controls.Add(new SkinLabel
+        {
+            Text = "Run locks the EXE when the session ends.",
+            Location = new Point(328, 102), Size = new Size(296, 24), Font = Font
+        });
         lcd.Controls.Add(runGroup);
 
         _runStatusLabel.Location = new Point(12, 466);
@@ -746,7 +772,7 @@ internal sealed class MainForm : Form
 
         UpdateSkinRegion();
         RefreshStatus();
-        AppendLog("Ready. Browse to an .exe, set a passcode, and click Register (ExeGuard then locks its execute permission - approve the Windows admin prompt) — or click Run if already registered.");
+        AppendLog("Already registered? Enter your existing passcode below the Register section. Choose Unlock for direct access or Run for a timed session.");
     }
 
     // --- Sonique-style brushed-metal bezel ---
@@ -858,7 +884,7 @@ internal sealed class MainForm : Form
 
     // Never leave a typed passcode sitting in a box: cleared right after a
     // successful verification, when a session stops/terminates/expires, and
-    // after any failed register/run/lock attempt.
+    // after any failed register/run/unlock/lock attempt.
     private void ClearPasscodes()
     {
         _runPasscode.Clear();
@@ -880,6 +906,7 @@ internal sealed class MainForm : Form
         _runPasscode.Enabled = !busy;
         _runButton.Enabled = !busy;
         _stopButton.Enabled = sessionRunning;
+        _unlockButton.Enabled = !busy;
         _lockButton.Enabled = !busy || sessionRunning;
     }
 
@@ -902,7 +929,8 @@ internal sealed class MainForm : Form
         }
         catch (FileNotFoundException)
         {
-            _statusLabel.Text = "No registered executable. Browse to an .exe and use Register.";
+            _statusLabel.Text = "No registered executable. Browse to an .exe and use Register." + Environment.NewLine +
+                "Already locked? Check your Windows account or restore your ExeGuard config.json backup.";
         }
         catch (Exception ex)
         {
@@ -937,7 +965,7 @@ internal sealed class MainForm : Form
             if (_newPasscode.Text != _confirmPasscode.Text)
                 throw new ArgumentException("Passcodes do not match.");
             if (PermissionHelper.GetState(path).StartsWith("Locked", StringComparison.Ordinal))
-                throw new InvalidOperationException("Target is currently locked (read/execute denied for Users), so ExeGuard cannot read it to hash it. Unlock first with Run using the existing passcode, or an administrator can run 'ExeGuard allow \"<path>\"' from the CLI (Windows admin prompt).");
+                throw new InvalidOperationException("This EXE is locked. If it is already registered, enter the existing passcode in the Registered EXE section and click Unlock before registering again.");
 
             SetBusy(busy: true);
             string passcode = _newPasscode.Text;
@@ -953,7 +981,7 @@ internal sealed class MainForm : Form
                     Sha256 = HashFile(resolved),
                     Salt = Convert.ToBase64String(salt),
                     PasswordHash = Convert.ToBase64String(
-                        Rfc2898DeriveBytes.Pbkdf2(passcode, salt, 600_000, HashAlgorithmName.SHA256, 32))
+                        Rfc2898DeriveBytes.Pbkdf2(passcode, salt, Configuration.PasscodeIterations, HashAlgorithmName.SHA256, 32))
                 };
                 Directory.CreateDirectory(DataDirectory);
                 File.WriteAllText(ConfigFile,
@@ -990,35 +1018,56 @@ internal sealed class MainForm : Form
                 Convert.FromBase64String(config.PasswordHash));
         });
 
-    private async void OnRunClick(object? sender, EventArgs e)
+    private async Task<Configuration> AuthenticateAsync()
+    {
+        var config = LoadConfiguration();
+        if (!string.Equals(_targetPath.Text.Trim().Trim('"'), config.TargetPath, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("The selected EXE differs from the registered EXE. Click Refresh status to show the registered file first.");
+        string passcode = _runPasscode.Text;
+        ClearPasscodes();
+        if (passcode.Length == 0)
+            throw new ArgumentException("Enter the passcode for the registered EXE.");
+        if (!await VerifyPasscodeAsync(config, passcode))
+            throw new UnauthorizedAccessException("Incorrect passcode.");
+        return config;
+    }
+
+    private async Task GrantAccessAsync(bool launch)
     {
         if (_runningProcess != null) return;
+        string? relockTarget = null;
+        string? error = null;
+        SetBusy(busy: true);
         try
         {
-            var config = LoadConfiguration();
-            string passcode = _runPasscode.Text;
-            if (passcode.Length == 0)
-                throw new ArgumentException("Enter the passcode to run.");
-            int minutes = (int)_minutes.Value;
+            var config = await AuthenticateAsync();
+            if (!File.Exists(config.TargetPath))
+                throw new FileNotFoundException("The registered EXE is missing or inaccessible. Check the file path.");
+            if (!launch && PermissionHelper.GetState(config.TargetPath).StartsWith("Allowed", StringComparison.Ordinal))
+            {
+                AppendLog("Already unlocked. No permissions changed.");
+                return;
+            }
 
-            SetBusy(busy: true);
-            if (!await VerifyPasscodeAsync(config, passcode))
-                throw new UnauthorizedAccessException("Incorrect passcode.");
-            ClearPasscodes(); // verified; don't leave it in the box during the session
-
-            // Grant after the passcode check but before hashing: while locked,
-            // Users have no read access either, so SHA-256 can only be
-            // verified after granting. The finally block revokes again.
+            // A locked EXE cannot be read to check SHA-256. Keep the rollback
+            // pending until a manual unlock has passed the integrity check.
             AppendLog("Passcode OK. Granting execute permission (approve the Windows admin prompt)...");
             bool granted = await Task.Run(() => PermissionHelper.Set(config.TargetPath, allowExecute: true));
             if (!granted)
-                throw new InvalidOperationException("Could not grant execute permission (Windows admin elevation declined/failed). Refusing to launch.");
-            _sessionGranted = true;
-            _sessionTargetPath = config.TargetPath;
+                throw new InvalidOperationException("Could not confirm access. Check the file permissions and approve the Windows administrator prompt when retrying.");
+            relockTarget = config.TargetPath;
 
             bool verified = await Task.Run(() => VerifyFile(config));
             if (!verified)
-                throw new InvalidOperationException("Executable hash mismatch or file missing. Refusing launch.");
+                throw new InvalidOperationException("The EXE is missing or its SHA-256 differs from the registered file. Check the permission status before continuing.");
+            if (!launch)
+            {
+                relockTarget = null;
+                AppendLog("Unlocked. You can open the EXE directly, even after closing ExeGuard. Use Lock now to restrict access again.");
+                return;
+            }
+
+            int minutes = (int)_minutes.Value;
             AppendLog("Hash OK. Launching...");
 
             var startInfo = new ProcessStartInfo(config.TargetPath)
@@ -1040,7 +1089,7 @@ internal sealed class MainForm : Form
             {
                 try { if (!_runningProcess.HasExited) _runningProcess.Kill(entireProcessTree: true); }
                 catch (InvalidOperationException) { }
-                AppendLog("Unlock expired. Termination requested.");
+                AppendLog("Timed session expired. Termination requested.");
                 try { await exited.WaitAsync(TimeSpan.FromSeconds(10)); }
                 catch (TimeoutException) { AppendLog("Process did not exit within 10 seconds of termination request."); }
             }
@@ -1051,8 +1100,8 @@ internal sealed class MainForm : Form
         }
         catch (Exception ex)
         {
-            ClearPasscodes(); // clear before the modal dialog, not after it
-            ShowError(ex.Message);
+            // Do not wait for a dialog to be dismissed before rolling back.
+            error = ex.Message;
         }
         finally
         {
@@ -1063,19 +1112,21 @@ internal sealed class MainForm : Form
             _runStatusLabel.Text = "";
             _runningProcess?.Dispose();
             _runningProcess = null;
-            if (_sessionGranted)
+            if (relockTarget != null)
             {
-                _sessionGranted = false;
-                string target = _sessionTargetPath;
+                SetBusy(busy: true);
                 AppendLog("Revoking execute permission (approve the Windows admin prompt)...");
-                bool revoked = await Task.Run(() => PermissionHelper.Set(target, allowExecute: false));
-                AppendLog(revoked
-                    ? "Locked again: execute permission revoked for Users."
-                    : $"WARNING: could NOT revoke execute permission (Windows admin elevation declined/failed) - the target is still allowed. State: {PermissionHelper.GetState(target)} Use Lock now after approving elevation.");
+                bool revoked = await Task.Run(() => PermissionHelper.Set(relockTarget, allowExecute: false));
+                if (revoked)
+                    AppendLog("Locked again: execute permission revoked for Users.");
+                else
+                    error = (error == null ? "" : error + Environment.NewLine) +
+                        "Could not confirm the EXE was locked again. It may still be accessible. Use Lock now and approve the Windows administrator prompt.";
             }
             SetBusy(busy: false);
             RefreshStatus();
         }
+        if (error != null) ShowError(error);
     }
 
     private async void OnLockNowClick(object? sender, EventArgs e)
@@ -1091,12 +1142,8 @@ internal sealed class MainForm : Form
                 return;
             }
 
-            var config = LoadConfiguration();
-            if (_runPasscode.Text.Length == 0)
-                throw new ArgumentException("Enter the run passcode first, then click Lock now.");
             SetBusy(busy: true);
-            if (!await VerifyPasscodeAsync(config, _runPasscode.Text))
-                throw new UnauthorizedAccessException("Incorrect passcode.");
+            var config = await AuthenticateAsync();
 
             AppendLog("Revoking execute permission (approve the Windows admin prompt)...");
             bool locked = await Task.Run(() => PermissionHelper.Set(config.TargetPath, allowExecute: false));
@@ -1161,10 +1208,22 @@ internal sealed class MainForm : Form
         _runningProcess = null;
     }
 
-    private static Configuration LoadConfiguration() => File.Exists(ConfigFile)
-        ? JsonSerializer.Deserialize<Configuration>(File.ReadAllText(ConfigFile))
-            ?? throw new InvalidDataException("Invalid configuration.")
-        : throw new FileNotFoundException("No registered executable. Browse to an .exe and click Register first.");
+    private static Configuration LoadConfiguration()
+    {
+        if (!File.Exists(ConfigFile))
+            throw new FileNotFoundException("No registration found for this Windows account. If the EXE is locked, sign in with the original account or restore its ExeGuard config.json backup.");
+
+        const string invalid = "The ExeGuard registration is damaged or unsupported. Restore a valid backup of %LOCALAPPDATA%\\ExeGuard\\config.json or contact a Windows administrator.";
+        try
+        {
+            var config = JsonSerializer.Deserialize<Configuration>(File.ReadAllText(ConfigFile));
+            return config != null && config.IsValid() ? config : throw new InvalidDataException(invalid);
+        }
+        catch (JsonException ex)
+        {
+            throw new InvalidDataException(invalid, ex);
+        }
+    }
 
     private static bool VerifyFile(Configuration c) =>
         File.Exists(c.TargetPath) &&

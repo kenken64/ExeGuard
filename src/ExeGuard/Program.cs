@@ -189,7 +189,7 @@ internal static class Program
                     catch (Exception ex) { integrity = "UNKNOWN (" + ex.Message + ")"; }
                     Console.WriteLine($"Target: {status.TargetPath}\nExpected SHA-256: {status.Sha256}\nIntegrity: {integrity}");
                     Console.WriteLine($"Execute permission: {PermissionHelper.GetState(status.TargetPath)}");
-                    Console.WriteLine("Enforcement: passcode+hash checked by ExeGuard; execute permission locked for Users while not in an ExeGuard session. Owners/admins can still change ACLs."); return 0;
+                    Console.WriteLine("Run checks the passcode and file hash. GUI Unlock permits direct access until locked again. Owners/admins can still change ACLs."); return 0;
                 case "run":
                     if (args.Length != 2 || !int.TryParse(args[1], out int minutes) || minutes is < 1 or > 1440)
                         throw new ArgumentException("Usage: ExeGuard run <minutes: 1..1440>");
@@ -220,7 +220,7 @@ internal static class Program
         if (!File.Exists(fullPath) || !fullPath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("Select an existing .exe file.");
         if (PermissionHelper.GetState(fullPath).StartsWith("Locked", StringComparison.Ordinal))
-            throw new InvalidOperationException("Target is currently locked (read/execute denied for Users), so ExeGuard cannot read it to hash it. Unlock first with 'ExeGuard run <minutes>' using the existing passcode, or an administrator can run 'ExeGuard allow \"<path>\"' (Windows admin prompt).");
+            throw new InvalidOperationException("Target is locked. Use Unlock in ExeGuardGui with the existing passcode before registering again, or ask an administrator to run 'ExeGuard allow \"<path>\"'.");
         Console.Write("New passcode (at least 8 characters): ");
         string pass = ReadSecret();
         if (pass.Length < 8) throw new ArgumentException("Passcode must be at least 8 characters.");

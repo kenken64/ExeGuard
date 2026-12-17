@@ -60,8 +60,18 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $tag = "${{ github.ref_name }}"
-          $assets = @('dist/ExeGuard-Setup.exe', 'dist/ExeGuard-Portable.zip', 'publish-hello/HelloWorld.exe')
-          $notes = "ExeGuard - launcher + NTFS execute-permission lock. Registering locks the target (Deny RX for BUILTIN Users via icacls, Windows admin prompt required for every permission change; Windows itself prompts - ExeGuard never sees your Windows password). Run re-grants execute after the ExeGuard passcode check (SHA-256 verified after granting), launches, and at expiry/stop terminates the process tree and revokes execute again. While locked, standard Users cannot run the target directly (Access denied); owners/admins can still change ACLs, and copies elsewhere are unaffected. Assets: ExeGuard-Setup.exe = installer (GUI + CLI + HelloWorld); ExeGuard-Portable.zip = same three EXEs, no install (run ExeGuardGui.exe); HelloWorld.exe = standalone harmless test target. Test: register HelloWorld.exe in the GUI (approve Windows prompt, status shows Locked), Run 1 minute (approve prompt), watch it terminate and lock again at expiry."
+          $assets = @('dist/ExeGuard-Setup.exe', 'dist/ExeGuard-Portable.zip', 'publish-gui/ExeGuardGui.exe', 'publish-hello/HelloWorld.exe')
+          $notes = @'
+          **Unlock a registered EXE without starting it**
+
+          Download **ExeGuardGui.exe** for a standalone Windows x64 update. Open it under the Windows account that registered the EXE. In **Registered EXE**, enter the existing passcode, click **Unlock** and approve the Windows administrator prompt. The GUI uses the existing registration in `%LOCALAPPDATA%\ExeGuard\config.json`.
+
+          - **Unlock** restores direct access after verifying the file hash. Access continues after ExeGuard closes. Use **Lock now** to restrict access again.
+          - **Run** starts a timed session and requests a new lock when the session ends.
+          - To change the passcode, unlock first, then use **Register** with the new passcode. This locks the EXE again.
+
+          The installer and portable ZIP include the GUI, CLI and HelloWorld test program. File owners and administrators can change Windows permissions independently of ExeGuard.
+          '@
           gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag $assets --clobber
