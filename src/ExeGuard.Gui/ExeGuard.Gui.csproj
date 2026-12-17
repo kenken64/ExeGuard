@@ -6,10 +6,12 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AssemblyName>ExeGuardGui</AssemblyName>
+    <ApplicationIcon>../../assets/ExeGuard.ico</ApplicationIcon>
     <RootNamespace>ExeGuardGui</RootNamespace>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../TimedSession.cs" />
+    <EmbeddedResource Include="$(ApplicationIcon)" LogicalName="ExeGuard.ico" />
   </ItemGroup>
 </Project>

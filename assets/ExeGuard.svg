@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="rim" x2="0" y2="1">
+      <stop stop-color="#eaffad"/>
+      <stop offset=".26" stop-color="#b7fb47"/>
+      <stop offset=".68" stop-color="#68c71e"/>
+      <stop offset="1" stop-color="#3c9114"/>
+    </linearGradient>
+    <linearGradient id="steel" x1="0" y1="0" x2=".36" y2="1">
+      <stop stop-color="#485660"/>
+      <stop offset=".48" stop-color="#27343c"/>
+      <stop offset="1" stop-color="#10191f"/>
+    </linearGradient>
+    <linearGradient id="chrome" x2="0" y2="1">
+      <stop stop-color="#fff"/>
+      <stop offset=".62" stop-color="#d8e6e8"/>
+      <stop offset="1" stop-color="#87979e"/>
+    </linearGradient>
+    <linearGradient id="lock" x2=".16" y2="1">
+      <stop stop-color="#e3ff8f"/>
+      <stop offset=".36" stop-color="#bcff40"/>
+      <stop offset="1" stop-color="#76da18"/>
+    </linearGradient>
+    <path id="shield" d="M120 7Q128 4 136 7L229 39Q240 43 240 55V99C240 171 202 219 137 249Q128 253 119 249C54 219 16 171 16 99V55Q16 43 27 39Z"/>
+    <path id="face" d="M128 25 220 57V99C220 159 190 201 128 230 66 201 36 159 36 99V57Z"/>
+  </defs>
+  <use href="#shield" fill="url(#rim)" stroke="#0b171b" stroke-width="8" stroke-linejoin="round"/>
+  <use href="#face" fill="url(#steel)" stroke="#152329" stroke-width="5" stroke-linejoin="round"/>
+  <path d="M128 29 217 59V99C217 158 187 199 128 226Z" fill="#060e15" opacity=".32"/>
+  <path d="M43 96V62L128 33 213 62V96" fill="none" stroke="#829194" stroke-width="3" opacity=".65"/>
+  <g stroke-linejoin="round">
+    <path d="M93 123V99a35 35 0 0 1 70 0V123" fill="none" stroke="#09141b" stroke-width="27"/>
+    <path d="M93 119V97a35 35 0 0 1 70 0V119" fill="none" stroke="url(#chrome)" stroke-width="19"/>
+    <rect x="72" y="107" width="112" height="83" rx="17" fill="#488b0c" stroke="#09141b" stroke-width="7"/>
+    <rect x="72" y="105" width="112" height="79" rx="17" fill="url(#lock)"/>
+    <path d="M76 129V122Q76 109 89 109H167Q180 109 180 122V129" fill="none" stroke="#f3ffc1" stroke-width="4"/>
+    <path d="M121 148a14 14 0 1 1 14 0L140 165Q141 169 137 169H119Q115 169 116 165Z" fill="#11201e"/>
+  </g>
+</svg>

@@ -62,19 +62,15 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $tag = "${{ github.ref_name }}"
-          $assets = @('dist/ExeGuard-Setup.exe', 'dist/ExeGuard-Portable.zip', 'publish-gui/ExeGuardGui.exe', 'publish-hello/HelloWorld.exe')
+          $assets = @('dist/ExeGuard-Setup.exe', 'dist/ExeGuard-Portable.zip', 'publish-gui/ExeGuardGui.exe', 'publish-hello/HelloWorld.exe', 'assets/ExeGuard.ico')
           $notes = @'
-          **Timed access for VALORANT**
+          **New Windows icon**
 
-          Download **ExeGuardGui.exe** and open it under the original Windows account. Your existing registration and passcode still work.
+          ExeGuard now has a green shield and padlock in the window header, taskbar, executables and installer. The icon is built in. The optional **ExeGuard.ico** download is for custom Windows shortcuts.
 
-          1. With `VALORANT-Win64-Shipping.exe` registered, enter your passcode and minutes, click **Run** and approve the Windows prompt.
-          2. Once the countdown appears, open **Riot Client** and click **Play**. Keep ExeGuard open.
-          3. At expiry or Stop, approve the prompt to lock the EXE again. If Windows prevents ExeGuard from closing the game, close it manually. Locking prevents new launches.
+          Replace **ExeGuardGui.exe** for the standalone update, or run **ExeGuard-Setup.exe** to update the installed app and Start menu shortcuts. Use the same Windows account to keep your registration and passcode.
 
-          Timed access stays active across client restarts. ExeGuard only attempts to stop a new game running from the registered path in your Windows session. Riot Client and Vanguard are left alone.
-
-          Other programs use a Windows job to keep their child processes in the timed session. **Unlock** still grants untimed access until you lock again.
+          **Run** still starts timed access for VALORANT. Click **Play** in Riot Client once the countdown appears. **Unlock** grants untimed access until you lock again.
 
           The installer and portable ZIP include the GUI, CLI and HelloWorld test program. File owners and administrators can change Windows permissions independently of ExeGuard.
           '@

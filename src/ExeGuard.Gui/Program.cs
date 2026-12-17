@@ -568,6 +568,7 @@ internal sealed class MainForm : Form
     public MainForm()
     {
         Text = "ExeGuard (launcher-only)";
+        Icon = new Icon(typeof(MainForm), "ExeGuard.ico");
         Font = new Font("Segoe UI", 9F);
         ClientSize = new Size(700, 680);
         MinimumSize = new Size(700, 680);
@@ -600,7 +601,7 @@ internal sealed class MainForm : Form
             Text = "ExeGuard",
             Font = new Font("Segoe UI", 17F, FontStyle.Bold | FontStyle.Italic),
             ForeColor = Color.FromArgb(217, 255, 112),
-            Location = new Point(36, 4),
+            Location = new Point(74, 4),
             Size = new Size(260, 28)
         };
         logo.MouseDown += OnTitleMouseDown;
@@ -613,7 +614,7 @@ internal sealed class MainForm : Form
             Text = "permission console",
             Font = new Font("Segoe UI", 8F),
             ForeColor = Color.FromArgb(157, 255, 87),
-            Location = new Point(37, 32),
+            Location = new Point(75, 32),
             Size = new Size(260, 16)
         };
         subtitle.MouseDown += OnTitleMouseDown;
@@ -815,6 +816,7 @@ internal sealed class MainForm : Form
                 g.DrawLine(grooveLight, x + 1, 190, x + 1, 430);
             }
         }
+        if (Icon != null) g.DrawIcon(Icon, new Rectangle(34, 10, 32, 32));
         DrawScrew(g, new Point(18, 18));
         DrawScrew(g, new Point(rect.Width - 18, 18));
         DrawScrew(g, new Point(18, rect.Height - 18));
