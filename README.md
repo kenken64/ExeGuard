@@ -34,10 +34,33 @@ Open the installed ExeGuard Command Prompt shortcut:
     ExeGuard status
     ExeGuard run 15
 
-The launcher requests a passcode, grants execute permission, verifies SHA-256,
-starts the process, waits up to the chosen minutes, then — at expiry or stop —
-terminates the process tree and revokes execute permission again. Keep the
+The launcher requests a passcode, grants execute permission and verifies SHA-256.
+For ordinary EXEs it starts the program in a private Windows job. The timer
+continues if the first process exits while its children are still running.
+ExeGuard ends the job at expiry or Stop and requests a new lock. Keep the
 ExeGuard window/console open for the whole session.
+
+## Timed access for VALORANT
+
+Use the existing registration for `VALORANT-Win64-Shipping.exe`. If you are
+updating, replace only `ExeGuardGui.exe` and use the same Windows account.
+
+1. Close any game already in progress. Riot Client can stay open.
+2. Enter the current passcode and duration, click **Run** and approve the
+   Windows prompt. The countdown begins once the registered file is verified.
+3. Use **Play** in [Riot Client](https://support.riotgames.com/en-us/riot/client/riot-client-faq).
+   Keep ExeGuard open. The timer continues if the game exits or restarts.
+4. At expiry or **Stop and lock**, approve the prompt to lock the EXE again.
+   If the game is still open, close it manually. A file lock blocks future
+   launches and cannot by itself stop a running process.
+
+Both the GUI and CLI recognize `VALORANT-Win64-Shipping.exe` and `VALORANT.exe`
+as externally launched targets. ExeGuard attempts to stop only instances of
+the exact registered file started in the current Windows session during the
+timer. Earlier instances, other paths, Riot Client and Vanguard are left
+alone. If the registered EXE is a launcher stub or Windows denies process
+access, the game may continue running. The passcode, file check and Windows
+permissions still apply. **Unlock** gives untimed access.
 
 ## GUI usage
 Open **ExeGuard** from the Start menu or run the standalone `ExeGuardGui.exe`.
@@ -56,8 +79,8 @@ in place for future use.
 | --- | --- |
 | **Unlock** | Restores direct access without launching the EXE or starting a timer. Access continues after closing ExeGuard. |
 | **Lock now** | Restricts direct access again. During a timed session it stops the session immediately without asking for the passcode again. |
-| **Run** | Starts a timed session for the chosen minutes. ExeGuard requests a new lock when the EXE exits, the timer expires or you stop the session. |
-| **Stop / Terminate now** | Terminates the timed session's process tree. |
+| **Run** | Starts timed access. ExeGuard requests a new lock on expiry, Stop or when an ordinary program and its children have exited. |
+| **Stop / Terminate now** | Ends the session and requests a new lock. For VALORANT this button reads **Stop and lock**. |
 
 **Unlock** and **Run** check the passcode before requesting access. Since the
 lock also blocks reading, ExeGuard checks the registered SHA-256 after access
@@ -141,6 +164,9 @@ fails because ExeGuard cannot read it to calculate the hash.
    and administrator privileges; local admin + physical access cannot be absolutely defeated.
 
 ## Notes
+- Run `dotnet run --project tests/TimedSessionSmoke -c Release` on Windows to
+  exercise a launcher handoff and a simulated external game start. The test
+  uses its own executable and does not touch real registrations or ACLs.
 - PBKDF2-SHA256 with 600,000 iterations and a random salt is used for passcode verification.
 - No passwords are written in plaintext to the configuration file.
 - The CLI and GUI were built and smoke-tested locally: GUI register/run/stop and

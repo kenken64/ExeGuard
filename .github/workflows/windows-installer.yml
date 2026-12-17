@@ -14,6 +14,8 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
+      - name: Test timed sessions and external game launch
+        run: dotnet run --project tests/TimedSessionSmoke -c Release
       - name: Publish self-contained executable (CLI)
         run: dotnet publish src/ExeGuard/ExeGuard.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o publish
       - name: Publish GUI executable
@@ -62,13 +64,17 @@ jobs:
           $tag = "${{ github.ref_name }}"
           $assets = @('dist/ExeGuard-Setup.exe', 'dist/ExeGuard-Portable.zip', 'publish-gui/ExeGuardGui.exe', 'publish-hello/HelloWorld.exe')
           $notes = @'
-          **Unlock a registered EXE without starting it**
+          **Timed access for VALORANT**
 
-          Download **ExeGuardGui.exe** for a standalone Windows x64 update. Open it under the Windows account that registered the EXE. In **Registered EXE**, enter the existing passcode, click **Unlock** and approve the Windows administrator prompt. The GUI uses the existing registration in `%LOCALAPPDATA%\ExeGuard\config.json`.
+          Download **ExeGuardGui.exe** and open it under the original Windows account. Your existing registration and passcode still work.
 
-          - **Unlock** restores direct access after verifying the file hash. Access continues after ExeGuard closes. Use **Lock now** to restrict access again.
-          - **Run** starts a timed session and requests a new lock when the session ends.
-          - To change the passcode, unlock first, then use **Register** with the new passcode. This locks the EXE again.
+          1. With `VALORANT-Win64-Shipping.exe` registered, enter your passcode and minutes, click **Run** and approve the Windows prompt.
+          2. Once the countdown appears, open **Riot Client** and click **Play**. Keep ExeGuard open.
+          3. At expiry or Stop, approve the prompt to lock the EXE again. If Windows prevents ExeGuard from closing the game, close it manually. Locking prevents new launches.
+
+          Timed access stays active across client restarts. ExeGuard only attempts to stop a new game running from the registered path in your Windows session. Riot Client and Vanguard are left alone.
+
+          Other programs use a Windows job to keep their child processes in the timed session. **Unlock** still grants untimed access until you lock again.
 
           The installer and portable ZIP include the GUI, CLI and HelloWorld test program. File owners and administrators can change Windows permissions independently of ExeGuard.
           '@

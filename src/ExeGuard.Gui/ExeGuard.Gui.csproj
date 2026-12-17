@@ -9,4 +9,7 @@
     <RootNamespace>ExeGuardGui</RootNamespace>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
   </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../TimedSession.cs" />
+  </ItemGroup>
 </Project>

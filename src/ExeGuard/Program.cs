@@ -261,18 +261,9 @@ internal static class Program
         try
         {
             if (!VerifyFile(config)) throw new InvalidOperationException("Executable hash mismatch or file missing. Refusing launch.");
-            var startInfo = new ProcessStartInfo(config.TargetPath) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(config.TargetPath)! };
-            using var process = Process.Start(startInfo) ?? throw new InvalidOperationException("Process failed to start.");
-            Console.WriteLine($"Started PID {process.Id}. Expiry in {minutes} minute(s). Keep this console open.");
-            var exited = process.WaitForExitAsync();
-            var expired = Task.Delay(TimeSpan.FromMinutes(minutes));
-            if (await Task.WhenAny(exited, expired) == expired)
-            {
-                try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
-                catch (InvalidOperationException) { }
-                Console.WriteLine("Unlock expired. Termination requested.");
-            }
-            else Console.WriteLine("Target exited before expiry.");
+            using var session = TimedSession.Start(config.TargetPath, TimeSpan.FromMinutes(minutes));
+            Console.WriteLine($"{minutes}-minute session. {session.StartMessage}");
+            Console.WriteLine(await session.WaitAsync());
         }
         finally
         {

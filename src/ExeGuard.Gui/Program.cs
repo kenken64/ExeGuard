@@ -551,6 +551,7 @@ internal sealed class MainForm : Form
     private readonly SkinButton _stopButton = new() { Text = "Stop / Terminate now", Enabled = false };
     private readonly SkinButton _unlockButton = new() { Text = "Unlock" };
     private readonly SkinButton _lockButton = new() { Text = "Lock now" };
+    private readonly SkinLabel _runHint = new();
     private readonly SkinLabel _runStatusLabel = new();
     private readonly TextBox _log = new()
     {
@@ -559,8 +560,8 @@ internal sealed class MainForm : Form
         Font = new Font("Consolas", 8.5F), BorderStyle = BorderStyle.FixedSingle
     };
     private readonly System.Windows.Forms.Timer _countdownTimer = new() { Interval = 250 };
-    private Process? _runningProcess;
-    private DateTime _expiryUtc;
+    private TimedSession? _session;
+    private bool _closeAfterSession;
     private Point _dragStart;
     private bool _dragging;
 
@@ -750,11 +751,10 @@ internal sealed class MainForm : Form
             Text = "Unlock allows direct access until you lock again.",
             Location = new Point(12, 102), Size = new Size(300, 24), Font = Font
         });
-        runGroup.Controls.Add(new SkinLabel
-        {
-            Text = "Run locks the EXE when the session ends.",
-            Location = new Point(328, 102), Size = new Size(296, 24), Font = Font
-        });
+        _runHint.Location = new Point(328, 102);
+        _runHint.Size = new Size(296, 34);
+        _runHint.Font = Font;
+        runGroup.Controls.Add(_runHint);
         lcd.Controls.Add(runGroup);
 
         _runStatusLabel.Location = new Point(12, 466);
@@ -912,20 +912,22 @@ internal sealed class MainForm : Form
 
     private void RefreshStatus()
     {
+        _runHint.Text = "Run locks the EXE when the session ends.";
+        _stopButton.Text = "Stop / Terminate now";
         try
         {
             var config = LoadConfiguration();
             _targetPath.Text = config.TargetPath;
+            if (TimedSession.IsValorant(config.TargetPath))
+            {
+                _runHint.Text = "Run starts the timer. Click Play in Riot Client.";
+                _stopButton.Text = "Stop and lock";
+            }
             string integrity;
             try { integrity = VerifyFile(config) ? "OK" : "MISMATCH / MISSING"; }
             catch (UnauthorizedAccessException) { integrity = "UNKNOWN (locked)"; }
             catch (Exception ex) { integrity = "UNKNOWN (" + ex.Message + ")"; }
-            _statusLabel.Text =
-                $"Target: {config.TargetPath}{Environment.NewLine}" +
-                $"Expected SHA-256: {config.Sha256}{Environment.NewLine}" +
-                $"Integrity: {integrity}{Environment.NewLine}" +
-                $"Execute permission: {PermissionHelper.GetState(config.TargetPath)}{Environment.NewLine}" +
-                "Enforcement: launcher + Users permission lock (owners/admins can override).";
+            ShowTargetStatus(config, integrity);
         }
         catch (FileNotFoundException)
         {
@@ -936,6 +938,15 @@ internal sealed class MainForm : Form
         {
             _statusLabel.Text = "Status error: " + ex.Message;
         }
+    }
+
+    private void ShowTargetStatus(Configuration config, string integrity)
+    {
+        _statusLabel.Text =
+            $"Execute permission: {PermissionHelper.GetState(config.TargetPath)}{Environment.NewLine}" +
+            $"Integrity: {integrity}{Environment.NewLine}" +
+            $"Target: {config.TargetPath}{Environment.NewLine}" +
+            $"Expected SHA-256: {config.Sha256}";
     }
 
     private void OnBrowseClick(object? sender, EventArgs e)
@@ -1005,7 +1016,7 @@ internal sealed class MainForm : Form
         finally
         {
             ClearPasscodes();
-            if (_runningProcess == null) SetBusy(busy: false);
+            if (_session == null) SetBusy(busy: false);
         }
     }
 
@@ -1034,7 +1045,7 @@ internal sealed class MainForm : Form
 
     private async Task GrantAccessAsync(bool launch)
     {
-        if (_runningProcess != null) return;
+        if (_session != null) return;
         string? relockTarget = null;
         string? error = null;
         SetBusy(busy: true);
@@ -1057,6 +1068,7 @@ internal sealed class MainForm : Form
                 throw new InvalidOperationException("Could not confirm access. Check the file permissions and approve the Windows administrator prompt when retrying.");
             relockTarget = config.TargetPath;
 
+            AppendLog("Access granted. Checking the registered EXE's SHA-256...");
             bool verified = await Task.Run(() => VerifyFile(config));
             if (!verified)
                 throw new InvalidOperationException("The EXE is missing or its SHA-256 differs from the registered file. Check the permission status before continuing.");
@@ -1068,35 +1080,16 @@ internal sealed class MainForm : Form
             }
 
             int minutes = (int)_minutes.Value;
-            AppendLog("Hash OK. Launching...");
+            ShowTargetStatus(config, "OK");
+            AppendLog($"Hash OK. Starting a {minutes}-minute session...");
 
-            var startInfo = new ProcessStartInfo(config.TargetPath)
-            {
-                UseShellExecute = false,
-                WorkingDirectory = Path.GetDirectoryName(config.TargetPath)!
-            };
-            _runningProcess = Process.Start(startInfo)
-                ?? throw new InvalidOperationException("Process failed to start.");
-            _expiryUtc = DateTime.UtcNow.AddMinutes(minutes);
+            var session = TimedSession.Start(config.TargetPath, TimeSpan.FromMinutes(minutes));
+            _session = session;
             _countdownTimer.Start();
             SetBusy(busy: true, sessionRunning: true);
             OnCountdownTick(this, EventArgs.Empty);
-            AppendLog($"Started PID {_runningProcess.Id}. Expiry in {minutes} minute(s). Keep this window open.");
-
-            var exited = _runningProcess.WaitForExitAsync();
-            var expired = Task.Delay(TimeSpan.FromMinutes(minutes));
-            if (await Task.WhenAny(exited, expired) == expired)
-            {
-                try { if (!_runningProcess.HasExited) _runningProcess.Kill(entireProcessTree: true); }
-                catch (InvalidOperationException) { }
-                AppendLog("Timed session expired. Termination requested.");
-                try { await exited.WaitAsync(TimeSpan.FromSeconds(10)); }
-                catch (TimeoutException) { AppendLog("Process did not exit within 10 seconds of termination request."); }
-            }
-            else
-            {
-                AppendLog("Target exited before expiry.");
-            }
+            AppendLog(session.StartMessage);
+            AppendLog(await session.WaitAsync());
         }
         catch (Exception ex)
         {
@@ -1110,8 +1103,8 @@ internal sealed class MainForm : Form
             ClearPasscodes();
             _countdownTimer.Stop();
             _runStatusLabel.Text = "";
-            _runningProcess?.Dispose();
-            _runningProcess = null;
+            _session?.Dispose();
+            _session = null;
             if (relockTarget != null)
             {
                 SetBusy(busy: true);
@@ -1126,19 +1119,21 @@ internal sealed class MainForm : Form
             SetBusy(busy: false);
             RefreshStatus();
         }
+        bool close = _closeAfterSession;
+        _closeAfterSession = false;
         if (error != null) ShowError(error);
+        else if (close) Close();
     }
 
     private async void OnLockNowClick(object? sender, EventArgs e)
     {
         try
         {
-            if (_runningProcess != null)
+            if (_session != null)
             {
                 // Session was already passcode-authenticated at Run; ending it
                 // makes the Run handler revoke the permission (with prompt).
                 OnStopClick(this, EventArgs.Empty);
-                AppendLog("Lock requested: terminating the session; execute permission will be revoked when it ends.");
                 return;
             }
 
@@ -1161,51 +1156,75 @@ internal sealed class MainForm : Form
         finally
         {
             ClearPasscodes();
-            if (_runningProcess == null) SetBusy(busy: false);
+            if (_session == null) SetBusy(busy: false);
         }
     }
 
     private void OnStopClick(object? sender, EventArgs e)
     {
         ClearPasscodes(); // stopped/terminated: never leave a passcode in the box
-        if (_runningProcess != null && !_runningProcess.HasExited)
+        if (_session != null)
         {
             try
             {
-                _runningProcess.Kill(entireProcessTree: true);
-                AppendLog("Termination requested (Stop).");
+                _session.Stop();
+                SetBusy(busy: true);
+                AppendLog("Stopping the session...");
             }
-            catch (InvalidOperationException) { }
+            catch (Win32Exception ex)
+            {
+                _closeAfterSession = false;
+                ShowError(ex.Message);
+            }
         }
     }
 
     private void OnCountdownTick(object? sender, EventArgs e)
     {
-        if (_runningProcess == null) return;
-        var remaining = _expiryUtc - DateTime.UtcNow;
+        if (_session == null) return;
+        var remaining = _session.Remaining;
+        if (_session.StopRequested)
+        {
+            _runStatusLabel.Text = "Stopping session...";
+            return;
+        }
         if (remaining <= TimeSpan.Zero)
         {
-            _runStatusLabel.Text = $"Running PID {_runningProcess.Id} — expiring...";
+            _runStatusLabel.Text = "Session expiring...";
             return;
         }
         int totalSeconds = (int)Math.Ceiling(remaining.TotalSeconds);
-        _runStatusLabel.Text =
-            $"Running PID {_runningProcess.Id} — expires in {totalSeconds / 60:00}:{totalSeconds % 60:00}. Keep this window open.";
+        string countdown = $"{totalSeconds / 60:00}:{totalSeconds % 60:00}";
+        _runStatusLabel.Text = _session.UsesRiotClient
+            ? $"VALORANT access — {countdown} left. Click Play in Riot Client. Keep ExeGuard open."
+            : $"Session running — expires in {countdown}. Keep this window open.";
     }
 
     private void OnFormClosing(object? sender, FormClosingEventArgs e)
     {
         ClearPasscodes();
-        _countdownTimer.Stop();
-        // Best effort only: closing the GUI kills the session process, but the
-        // revoke step needs an interactive UAC approval, so it is not retried here.
-        if (_runningProcess != null && !_runningProcess.HasExited)
+        // Keep the message loop alive until the timed session has completed
+        // its usual stop and permission rollback, including any UAC prompt.
+        if (e.CloseReason == CloseReason.UserClosing && !_runButton.Enabled)
         {
-            try { _runningProcess.Kill(entireProcessTree: true); }
+            e.Cancel = true;
+            if (_session != null)
+            {
+                _closeAfterSession = true;
+                OnStopClick(this, EventArgs.Empty);
+            }
+            else AppendLog("Please wait for the permission operation to finish before closing.");
+            return;
+        }
+        _countdownTimer.Stop();
+        // Windows shutdown may interrupt interactive permission changes.
+        if (_session != null)
+        {
+            try { _session.Stop(); }
             catch (Exception) { /* best effort on close */ }
         }
-        _runningProcess?.Dispose();
-        _runningProcess = null;
+        _session?.Dispose();
+        _session = null;
     }
 
     private static Configuration LoadConfiguration()
