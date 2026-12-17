@@ -31,8 +31,21 @@ Download the `ExeGuard-Setup` workflow artifact.
 Open the installed ExeGuard Command Prompt shortcut:
 
     ExeGuard register "C:\Games\Example\game.exe"
+    ExeGuard register "C:\Games\Second\another.exe"
     ExeGuard status
-    ExeGuard run 15
+    ExeGuard run 15 "C:\Games\Example\game.exe"
+    ExeGuard unlock "C:\Games\Second\another.exe"
+    ExeGuard lock "C:\Games\Second\another.exe"
+    ExeGuard unlock-all
+    ExeGuard lock-all
+    ExeGuard remove "C:\Games\Second\another.exe"
+    ExeGuard change-passcode
+
+The first registration creates the master passcode. Each subsequent registration
+requires it. With one registered EXE you can still use `ExeGuard run 15`.
+With multiple EXEs, supply the full path for individual actions. Use separate
+consoles to run multiple timers. Commands targeting a file with an active
+timer in a different window report it as busy. Stop it in its original window.
 
 The launcher requests a passcode, grants execute permission and verifies SHA-256.
 For ordinary EXEs it starts the program in a private Windows job. The timer
@@ -42,15 +55,14 @@ ExeGuard window/console open for the whole session.
 
 ## Timed access for VALORANT
 
-Use the existing registration for `VALORANT-Win64-Shipping.exe`. If you are
-updating, replace only `ExeGuardGui.exe` and use the same Windows account.
+Select your existing registration for `VALORANT-Win64-Shipping.exe` in the list.
 
 1. Close any game already in progress. Riot Client can stay open.
 2. Enter the current passcode and duration, click **Run** and approve the
    Windows prompt. The countdown begins once the registered file is verified.
 3. Use **Play** in [Riot Client](https://support.riotgames.com/en-us/riot/client/riot-client-faq).
    Keep ExeGuard open. The timer continues if the game exits or restarts.
-4. At expiry or **Stop and lock**, approve the prompt to lock the EXE again.
+4. At expiry or **Stop**, approve the prompt to lock the EXE again.
    If the game is still open, close it manually. A file lock blocks future
    launches and cannot by itself stop a running process.
 
@@ -64,49 +76,62 @@ permissions still apply. **Unlock** gives untimed access.
 
 ## GUI usage
 Open **ExeGuard** from the Start menu or run the standalone `ExeGuardGui.exe`.
-For a new registration, browse to an EXE, enter and confirm a passcode of at
-least 8 characters, then click **Register**. This locks the EXE. ExeGuard
-stores one registration per Windows account. Unlock the old EXE before
-registering a different one.
+1. Click **Add EXE** and select one or more programs. The first time, set and
+   confirm a master passcode of at least eight characters. For later additions,
+   enter the same master passcode. Each new file is registered and locked
+   independently. Existing applications can stay locked.
+2. Select a row. Check the path below the list, especially for EXEs with the
+   same name. Enter the master passcode in **Access controls** or when prompted.
+3. To run two sessions, set the first row's minutes and click **Run**. Select
+   the second row and repeat with its own duration. The **Time left** column
+   shows each countdown. ExeGuard saves the last duration used per EXE.
 
-For an existing registration, check the target path and enter the current
-passcode in **Registered EXE**. Approve the Windows administrator prompts.
-The passcode fields block copying and cutting. Clicking **Unlock** clears
-all three fields, including after a failed attempt. The saved hash stays
-in place for future use.
+Passcode fields block copying and cutting and clear on submission. Approve
+the Windows administrator prompt for each permission change. Check the log
+and **Refresh** after any cancellation. A failed operation on one EXE does
+not undo successful operations on other files.
 
 | Action | Result |
 | --- | --- |
 | **Unlock** | Restores direct access without launching the EXE or starting a timer. Access continues after closing ExeGuard. |
 | **Lock now** | Restricts direct access again. During a timed session it stops the session immediately without asking for the passcode again. |
 | **Run** | Starts timed access. ExeGuard requests a new lock on expiry, Stop or when an ordinary program and its children have exited. |
-| **Stop / Terminate now** | Ends the session and requests a new lock. For VALORANT this button reads **Stop and lock**. |
+| **Stop** | Ends only the selected session and requests a new lock. |
+| **Lock All** | Stops every timer in this window and locks the registered EXEs. |
+| **Unlock All** | Unlocks idle EXEs. Active timed sessions keep their original deadlines and re-lock normally. |
+| **Remove** | Requires the master passcode and confirmation. Restores access before removing an entry. The EXE stays on disk. |
+| **Change passcode** | Requires the current master passcode and applies the new one to all registrations. |
 
 **Unlock** and **Run** check the passcode before requesting access. Since the
 lock also blocks reading, ExeGuard checks the registered SHA-256 after access
 is granted. If verification fails, approve the second prompt to lock the file
-again. Check **Refresh status** to confirm the resulting permission.
+again. Check **Refresh** to confirm the resulting permission.
 
 ## Upgrades, passcodes and recovery
 
 The GUI and CLI share `%LOCALAPPDATA%\ExeGuard\config.json`. It contains the
-registered path, EXE hash, salt, iteration count and passcode hash. Replacing
-`ExeGuardGui.exe` keeps this registration. On a machine with a locked EXE,
-open the updated GUI under the original Windows account and use **Unlock**.
-Leave the registered EXE and its configuration in place.
+list of paths, SHA-256 hashes and durations plus one salted master passcode
+hash and iteration count. Open the new GUI under the original Windows account.
+It reads a legacy single registration even if the EXE is locked. The original
+passcode becomes the master passcode. The first configuration change writes
+the new list format atomically. Update both the CLI and GUI if you use both.
+An old version can overwrite the list if you register through it.
 
-- To **change a passcode**, unlock with the existing passcode, then enter and
-  confirm a new one under **Register**. Registering locks the EXE again.
+- Removing the final application leaves the master passcode in place. Use
+  **Change passcode** to replace it even if the list is empty.
+- If an EXE is missing, only forget its entry if you no longer need it.
+  ExeGuard cannot clear a lock on a disconnected file.
 - An **incorrect passcode** leaves permissions unchanged. Check the selected
   account and target before retrying.
 - If the **configuration is missing or damaged**, the Windows lock can remain
   in effect. Restore a valid backup of that account's `config.json` and click
-  **Refresh status**. A damaged hash that still has the expected format can
+  **Refresh**. A damaged hash that still has the expected format can
   look like a wrong passcode.
 - If you **lost the passcode or have no usable backup**, a Windows administrator
   can restore access using the existing `ExeGuard allow` command below with
   the exact path to the affected EXE. This grants direct access to Users.
-  Verify the file before registering it again with a new passcode.
+  The command does not reset the master passcode. Recover access to each
+  affected EXE before replacing a damaged or unusable configuration.
 
 ## Execute-permission lock and the Windows admin prompt
 Registering a target also **locks** it: ExeGuard adds an explicit `Deny RX`
@@ -138,7 +163,7 @@ fails because ExeGuard cannot read it to calculate the hash.
 (`C:\Program Files\ExeGuard\HelloWorld.exe`) and in the release
 `ExeGuard-Portable.zip` / standalone release asset. To test end-to-end:
 
-1. GUI: **Browse** to `HelloWorld.exe`, set a passcode (8+ chars), **Register**,
+1. Use **Add EXE** to select `HelloWorld.exe`, enter the master passcode
    and approve the Windows admin prompt. Status now shows the target **Locked**;
    double-clicking `HelloWorld.exe` directly now fails with Access denied
    (for standard Users — if the file is in your own folder you are its owner
@@ -164,6 +189,10 @@ fails because ExeGuard cannot read it to calculate the hash.
    and administrator privileges; local admin + physical access cannot be absolutely defeated.
 
 ## Notes
+- After publishing HelloWorld, run `dotnet run --project tests/MultiAppSmoke -c Release -- publish-hello/HelloWorld.exe`.
+  This tests two temporary copies with real NTFS permissions, a legacy
+  registration, simultaneous timers, passcode changes and removal. It uses
+  the test account's file ownership in place of an interactive UAC prompt.
 - Run `dotnet run --project tests/TimedSessionSmoke -c Release` on Windows to
   exercise a launcher handoff and a simulated external game start. The test
   uses its own executable and does not touch real registrations or ACLs.

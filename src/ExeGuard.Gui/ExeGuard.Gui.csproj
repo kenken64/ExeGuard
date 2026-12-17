@@ -12,6 +12,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../TimedSession.cs" />
+    <Compile Include="../Access/*.cs" />
     <EmbeddedResource Include="$(ApplicationIcon)" LogicalName="ExeGuard.ico" />
   </ItemGroup>
 </Project>

@@ -22,6 +22,8 @@ jobs:
         run: dotnet publish src/ExeGuard.Gui/ExeGuard.Gui.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o publish-gui
       - name: Publish HelloWorld test executable
         run: dotnet publish src/HelloWorld/HelloWorld.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o publish-hello
+      - name: Test master passcode, registration upgrade and two concurrent EXEs
+        run: dotnet run --project tests/MultiAppSmoke -c Release -- publish-hello/HelloWorld.exe
       - name: Verify published executables exist
         shell: pwsh
         run: |
@@ -64,13 +66,16 @@ jobs:
           $tag = "${{ github.ref_name }}"
           $assets = @('dist/ExeGuard-Setup.exe', 'dist/ExeGuard-Portable.zip', 'publish-gui/ExeGuardGui.exe', 'publish-hello/HelloWorld.exe', 'assets/ExeGuard.ico')
           $notes = @'
-          **New Windows icon**
+          **Multiple applications with one master passcode**
 
-          ExeGuard now has a green shield and padlock in the window header, taskbar, executables and installer. The icon is built in. The optional **ExeGuard.ico** download is for custom Windows shortcuts.
+          Open ExeGuard under your original Windows account. Your existing registration appears automatically and its passcode becomes the master passcode. Choose **Add EXE** to select one or more additional applications. You can leave the first EXE locked.
 
-          Replace **ExeGuardGui.exe** for the standalone update, or run **ExeGuard-Setup.exe** to update the installed app and Start menu shortcuts. Use the same Windows account to keep your registration and passcode.
+          - Select a row to **Run**, **Stop**, **Lock now**, **Unlock** or **Remove** that application. Each EXE remembers its own duration. Multiple timers can run together.
+          - **Lock All** ends active timers in this window and locks the list. **Unlock All** grants direct access to idle apps. Active timers keep their deadlines.
+          - **Change passcode** updates the master passcode for every application. Removing a registered EXE requires the master passcode and restores access before removing it.
+          - Windows may ask for administrator approval for each file. Check the log for any lock that could not be applied.
 
-          **Run** still starts timed access for VALORANT. Click **Play** in Riot Client once the countdown appears. **Unlock** grants untimed access until you lock again.
+          Download **ExeGuardGui.exe** for standalone use. If you use the CLI too, update both executables with the installer or portable ZIP. Older builds cannot manage the new list and may overwrite it. VALORANT still uses **Play** in Riot Client after the countdown starts.
 
           The installer and portable ZIP include the GUI, CLI and HelloWorld test program. File owners and administrators can change Windows permissions independently of ExeGuard.
           '@
