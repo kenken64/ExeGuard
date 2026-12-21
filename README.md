@@ -26,8 +26,18 @@ To produce `dist/ExeGuard-Setup.exe`, install Inno Setup 6 and run:
 
     "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\ExeGuard.iss
 
-Alternatively, push this repository to GitHub and run the **Build Windows installer** workflow.
-Download the `ExeGuard-Setup` workflow artifact.
+## GitHub releases
+
+Download the [latest installer or portable ZIP](https://github.com/kenken64/ExeGuard/releases/latest).
+Each push to `main` runs **Build and release ExeGuard**. After the Windows tests and
+packaging pass, the workflow tags the tested commit and publishes the downloads.
+No manual tag is needed.
+
+The version in `src/Directory.Build.props` sets the minimum for a new release.
+If that version has shipped, the workflow increments the latest patch number.
+The app and installer use the selected version. Rerunning a tagged commit reuses
+its release and fills in missing downloads. Pushing a `vMAJOR.MINOR.PATCH` tag
+still builds that specific version.
 
 ## Usage
 Open the installed ExeGuard Command Prompt shortcut:

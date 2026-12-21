@@ -1,8 +1,11 @@
+#ifndef MyAppVersion
 #define MyAppVersion "0.6.1"
+#endif
 [Setup]
 AppId={{A7BBDA5B-BAC0-4CDA-8842-7D0B9B4476E8}
 AppName=ExeGuard
 AppVersion={#MyAppVersion}
+VersionInfoVersion={#MyAppVersion}.0
 DefaultDirName={autopf}\ExeGuard
 DefaultGroupName=ExeGuard
 OutputDir=..\dist

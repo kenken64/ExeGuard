@@ -1,4 +1,5 @@
-name: Build Windows installer
+name: Build and release ExeGuard
+run-name: ${{ github.ref_type == 'tag' && format('Release ExeGuard {0}', github.ref_name) || github.event.head_commit.message || 'Build ExeGuard for Windows' }}
 on:
   workflow_dispatch:
   push:
@@ -6,40 +7,66 @@ on:
     tags: ['v*']
 permissions:
   contents: write
+# Choose a version only after the previous run has finished publishing its tag.
+concurrency:
+  group: exeguard-windows-release
+  queue: max
 jobs:
   build:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Choose release version
+        shell: pwsh
+        run: |
+          ./tests/ReleaseVersion.ps1
+          $project = [xml](Get-Content 'src/Directory.Build.props' -Raw)
+          $options = @{
+            ProjectVersion = $project.Project.PropertyGroup.Version
+            ExistingTags = @(git tag --list 'v*')
+            CommitTags = @(git tag --points-at HEAD)
+          }
+          if ($env:GITHUB_REF_TYPE -eq 'tag') { $options.RequestedTag = $env:GITHUB_REF_NAME }
+          $version = & ./installer/Get-ReleaseVersion.ps1 @options
+          "RELEASE_VERSION=$version" >> $env:GITHUB_ENV
+          Write-Host "Building ExeGuard v$version"
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
       - name: Test timed sessions and external game launch
         run: dotnet run --project tests/TimedSessionSmoke -c Release
       - name: Publish self-contained executable (CLI)
-        run: dotnet publish src/ExeGuard/ExeGuard.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o publish
+        run: dotnet publish src/ExeGuard/ExeGuard.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true "-p:Version=$env:RELEASE_VERSION" -o publish
       - name: Publish GUI executable
-        run: dotnet publish src/ExeGuard.Gui/ExeGuard.Gui.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o publish-gui
+        run: dotnet publish src/ExeGuard.Gui/ExeGuard.Gui.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true "-p:Version=$env:RELEASE_VERSION" -o publish-gui
       - name: Publish HelloWorld test executable
-        run: dotnet publish src/HelloWorld/HelloWorld.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o publish-hello
+        run: dotnet publish src/HelloWorld/HelloWorld.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true "-p:Version=$env:RELEASE_VERSION" -o publish-hello
       - name: Test startup recovery, registration upgrades and concurrent sessions
         run: dotnet run --project tests/MultiAppSmoke -c Release -- publish-hello/HelloWorld.exe
       - name: Test the background worker with a simulated Riot update
         shell: pwsh
         run: ./tests/WindowsIntegration.ps1
-      - name: Verify published executables exist
+      - name: Verify published executable versions
         shell: pwsh
         run: |
           foreach ($f in @('publish\ExeGuard.exe', 'publish-gui\ExeGuardGui.exe', 'publish-hello\HelloWorld.exe')) {
             if (!(Test-Path $f)) { throw "Missing published file: $f" }
+            if ((Get-Item $f).VersionInfo.FileVersionRaw.ToString() -ne "$env:RELEASE_VERSION.0") {
+              throw "Unexpected version for $f, expected $env:RELEASE_VERSION.0"
+            }
             Write-Host "OK $f ($((Get-Item $f).Length) bytes)"
           }
       - name: Compile installer
         shell: pwsh
         run: |
-          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\ExeGuard.iss
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DMyAppVersion=$env:RELEASE_VERSION" installer\ExeGuard.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (!(Test-Path 'dist\ExeGuard-Setup.exe')) { throw 'Installer was not produced: dist\ExeGuard-Setup.exe' }
+          if ((Get-Item 'dist\ExeGuard-Setup.exe').VersionInfo.FileVersionRaw.ToString() -ne "$env:RELEASE_VERSION.0") {
+            throw 'Installer version does not match the application'
+          }
       - name: Create portable zip
         shell: pwsh
         run: |
@@ -61,36 +88,70 @@ jobs:
           path: publish-hello/HelloWorld.exe
           if-no-files-found: error
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/')
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $tag = "${{ github.ref_name }}"
-          $assets = @('dist/ExeGuard-Setup.exe', 'dist/ExeGuard-Portable.zip', 'publish-gui/ExeGuardGui.exe', 'publish-hello/HelloWorld.exe', 'assets/ExeGuard.ico')
-          $notes = @'
-          **Automatic locking at Windows startup**
-
-          A restart ends timed access and manual unlocks. On each PC, extract the portable ZIP or run the installer. For existing registrations, check the paths and choose **Lock All**. New registrations enroll automatically. Approve the administrator prompts, then click **Refresh** and confirm **All apps lock at Windows startup**.
-
-          Windows Task Scheduler runs a protected copy from Program Files at boot. Use regular EXEs on a fixed NTFS drive. If a game update replaces a file, check and register it again.
-
-          Open ExeGuard under your original Windows account. Your existing registration appears automatically and its passcode becomes the master passcode. Choose **Add EXE** to select one or more additional applications. You can leave the first EXE locked.
-
-          - Select a row to **Run**, **Stop**, **Lock now**, **Unlock** or **Remove** that application. Each EXE remembers its own duration. Multiple timers can run together.
-          - **Lock All** ends active timers in this window and locks the list. **Unlock All** grants direct access to idle apps. Active timers keep their deadlines.
-          - **Change passcode** updates the master passcode for every application. Removing a registered EXE requires the master passcode and restores access before removing it.
-          - Windows may ask for administrator approval for each file. Check the log for any lock that could not be applied.
-
-          Download **ExeGuardGui.exe** for standalone use. If you use the CLI too, update both executables with the installer or portable ZIP. Older builds cannot manage the new list and may overwrite it. VALORANT still uses **Play** in Riot Client after the countdown starts.
-
-          The installer and portable ZIP include the GUI, CLI and HelloWorld test program. File owners and administrators can change Windows permissions independently of ExeGuard.
-          '@
-          gh release view $tag 2>$null
-          if ($LASTEXITCODE -eq 0) {
-            gh release upload $tag $assets --clobber
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $tag = "v$env:RELEASE_VERSION"
+          $commit = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git fetch origin --tags
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (git tag --list $tag) {
+            if ((git rev-parse "refs/tags/$tag^{commit}") -ne $commit) {
+              throw "$tag already belongs to another commit"
+            }
           } else {
-            gh release create $tag $assets --title "ExeGuard $tag" --notes $notes
+            git -c "user.name=github-actions[bot]" -c "user.email=41898282+github-actions[bot]@users.noreply.github.com" tag -a $tag $commit -m "ExeGuard $tag"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            git push origin "refs/tags/$tag"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
+          $assets = @('dist/ExeGuard-Setup.exe', 'dist/ExeGuard-Portable.zip', 'publish-gui/ExeGuardGui.exe', 'publish-hello/HelloWorld.exe', 'assets/ExeGuard.ico')
+          $notes = @'
+          ### Upgrading on Windows 11
+
+          Run **ExeGuard-Setup.exe** or extract **ExeGuard-Portable.zip** and open **ExeGuardGui.exe**. The version appears in the window header. Use the original Windows account to keep existing registrations and the master passcode.
+
+          On each PC, check the paths, click **Lock All**, approve the administrator prompts and click **Refresh**. Lock All ends active timers in this window. Confirm **All apps lock at Windows startup**. New registrations enroll automatically.
+
+          ### VALORANT updates
+
+          Close Riot Client, select the registered game EXE and click **Lock now**. Check for **Updates blocked**. The background worker prevents ordinary replacement and writes while the file is locked or in timed use. To patch, choose **Unlock**, complete the Riot update, close Riot Client and choose **Review update**. If a repair already replaced the file, use **Review update** before playing again. Approve only an update you trust.
+
+          ### Startup and monitoring
+
+          - Windows startup restores locks after interrupted timers and manual unlocks.
+          - Updated permission handling supports older locks. Passcode fields have **Show** and **Hide** controls.
+          - **History** records lock changes and timers. **Enable monitoring** turns on Windows File System failure auditing and adds an audit rule for the selected file. **Blocked attempts** shows matching Windows Security events. Some denied launches may leave no matching event.
+
+          The update tests use a simulated game file. A separate copy, a stopped worker, or changes by an administrator can bypass file protection. Keep ExeGuard open during timers.
+          '@
+          $existing = gh release view $tag --json assets,isDraft 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            $existing = $existing | ConvertFrom-Json
+            $missing = @($assets | Where-Object { (Split-Path $_ -Leaf) -notin $existing.assets.name })
+            if ($missing.Count) {
+              gh release upload $tag $missing
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+            if ($existing.isDraft) {
+              gh release edit $tag --draft=false
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+          } else {
+            gh release create $tag $assets --verify-tag --title "ExeGuard $tag" --notes $notes --generate-notes
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          $release = gh release view $tag --json url,assets,isDraft | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($release.isDraft) { throw "$tag is still a draft" }
+          foreach ($file in $assets) {
+            $name = Split-Path $file -Leaf
+            $asset = $release.assets | Where-Object name -eq $name
+            if (!$asset -or $asset.size -le 0 -or $asset.state -ne 'uploaded') {
+              throw "Missing or incomplete release asset $name"
+            }
+          }
+          "Published [ExeGuard $tag]($($release.url)) with all $($assets.Count) files." >> $env:GITHUB_STEP_SUMMARY
