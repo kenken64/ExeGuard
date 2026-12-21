@@ -16,6 +16,7 @@ internal sealed partial class MainForm
         Font = new Font("Consolas", 10F)
     };
     private readonly SkinLabel _summary = new() { Name = "StatusLabel" };
+    private readonly SkinLabel _startup = new() { Name = "StartupLockStatusLabel" };
     private readonly SkinLabel _hint = new() { Name = "RunStatusLabel" };
     private readonly Label _empty = new()
     {
@@ -74,7 +75,9 @@ internal sealed partial class MainForm
         var bold = new Font(Font, FontStyle.Bold);
         _summary.Font = bold;
         _summary.ForeColor = Color.FromArgb(240, 255, 201);
-        Place(_summary, 14, 12, 630, 21);
+        Place(_summary, 14, 12, 279, 21);
+        _startup.Font = bold;
+        Place(_startup, 298, 12, 354, 21);
         Place(_add, 12, 37, 116, 31);
         Place(_refresh, 136, 37, 90, 31);
         Place(_change, 234, 37, 149, 31);
@@ -194,6 +197,8 @@ internal sealed partial class MainForm
             AppendLog(ex.Message);
         }
         _apps.Rows.Clear();
+        bool ready = Apps.Length > 0 && StartupLock.TaskReady();
+        int protectedCount = 0;
         int selection = 0;
         foreach (var app in Apps)
         {
@@ -202,11 +207,18 @@ internal sealed partial class MainForm
             int index = _apps.Rows.Add(app.Name, "", $"{duration} min", "—");
             var row = _apps.Rows[index];
             row.Tag = app;
-            row.Cells[0].ToolTipText = path;
+            bool covered = ready && StartupLock.MatchesTarget(path);
+            if (covered) protectedCount++;
+            row.Cells[0].ToolTipText = path + Environment.NewLine +
+                (covered ? "Locks at Windows startup." : "Startup lock unverified. Check this file and use Lock now.");
             row.Cells[2].ToolTipText = "Choose the number of minutes for the next timed run.";
             if (string.Equals(path, selectedPath, StringComparison.OrdinalIgnoreCase)) selection = index;
             UpdateAccess(row);
         }
+        _startup.Text = Apps.Length == 0 ? "" : protectedCount == Apps.Length
+            ? "All apps lock at Windows startup"
+            : $"Startup lock {protectedCount}/{Apps.Length} verified. Check files, then use Lock All.";
+        _startup.ForeColor = protectedCount == Apps.Length ? Color.FromArgb(189, 235, 155) : Color.FromArgb(255, 222, 108);
         _empty.Visible = Apps.Length == 0;
         if (Apps.Length != 0) _apps.CurrentCell = _apps.Rows[selection].Cells[0];
         _refreshing = false;
@@ -242,7 +254,7 @@ internal sealed partial class MainForm
             : run?.App.Session.UsesRiotClient == true ? "Click Play in Riot Client. Keep ExeGuard open until the timer ends."
             : run != null ? "This timer is active. Select another application to start a separate timer."
             : TimedSession.IsValorant(selected.TargetPath) ? "Run starts timed access. Click Play in Riot Client when the countdown starts."
-            : "Run starts a timer. Unlock allows direct access until you lock this EXE again.";
+            : "Run starts a timer. Unlock lasts until you lock the EXE or Windows restarts.";
     }
 
     private void UpdateAccess(DataGridViewRow row)
@@ -409,7 +421,7 @@ internal sealed partial class MainForm
     private async Task SetAccessAsync(AppAccess access, string path, bool allow)
     {
         await Task.Run(() => access.SetAccess(path, allow));
-        AppendLog($"{Path.GetFileName(path)} — {(allow ? "unlocked for direct access" : "locked")}.");
+        AppendLog($"{Path.GetFileName(path)} — {(allow ? "unlocked until the next lock or Windows startup" : "locked")}.");
     }
 
     private async Task ForEachAsync(IEnumerable<string> paths, Func<string, Task> action)

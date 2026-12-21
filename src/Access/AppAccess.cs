@@ -4,14 +4,19 @@ internal sealed class AppAccess
 {
     private readonly AppStore _store;
     private readonly Func<string, bool, bool> _set;
+    private readonly Func<string, bool> _covered;
+    private readonly Func<string, bool, bool> _release;
     private AppCatalog? _saved;
     private AppCatalog _catalog;
 
     public AppAccess(AppStore store, AppCatalog? displayed, string passcode, bool firstRegistration = false,
-        Func<string, bool, bool>? setPermission = null)
+        Func<string, bool, bool>? setPermission = null, Func<string, bool>? covered = null,
+        Func<string, bool, bool>? release = null)
     {
         _store = store;
         _set = setPermission ?? PermissionHelper.Set;
+        _covered = covered ?? StartupLock.Covers;
+        _release = release ?? PermissionHelper.Release;
         _store.CheckCurrent(displayed);
         _saved = displayed;
         if (displayed == null)
@@ -55,6 +60,7 @@ internal sealed class AppAccess
         if (_catalog.Applications.Any(a => string.Equals(a.TargetPath, path, StringComparison.OrdinalIgnoreCase)))
             throw new InvalidOperationException("Already registered. Select this application in the list.");
         using var lease = _store.Reserve(path);
+        StartupLock.ValidateTarget(path); // Reject unsupported targets before writing the catalog or denying access.
         if (IsLocked(path)) throw new InvalidOperationException("This EXE is already locked. Restore access before adding it.");
         var app = new RegisteredApp(path, RegisteredApp.HashFile(path));
         // Save before locking so even an interrupted UAC prompt leaves a
@@ -73,6 +79,8 @@ internal sealed class AppAccess
         try
         {
             if (!app.MatchesFile()) throw new InvalidDataException("SHA-256 mismatch. Check for a changed or updated EXE.");
+            // Older versions could leave direct access granted without a boot task.
+            if (!grant && !_covered(path)) Set(path, true);
         }
         catch (Exception ex)
         {
@@ -91,7 +99,7 @@ internal sealed class AppAccess
         using var lease = _store.Reserve(app.TargetPath);
         _store.CheckCurrent(_saved);
         if (allow) GrantVerified(app, timed: false);
-        else if (!IsLocked(app.TargetPath)) Set(app.TargetPath, false);
+        else if (!IsLocked(app.TargetPath) || !_covered(app.TargetPath)) Set(app.TargetPath, false);
     }
 
     public void Remove(string path, bool confirmMissing = false)
@@ -102,10 +110,22 @@ internal sealed class AppAccess
         // An installed update may already be accessible but have a new hash.
         // Removing such a record grants no permissions. If a grant is needed,
         // verify the file and keep the registration on any failure.
-        if (!(confirmMissing && !File.Exists(app.TargetPath)) &&
-            !PermissionHelper.GetState(app.TargetPath).StartsWith("Allowed", StringComparison.Ordinal))
-            GrantVerified(app, timed: false);
-        Save(_catalog with { Applications = _catalog.Applications.Where(a => a != app).ToArray() });
+        if (!confirmMissing && !File.Exists(app.TargetPath))
+            throw new FileNotFoundException("Registered EXE is missing or inaccessible.");
+        bool grant = File.Exists(app.TargetPath) &&
+            !PermissionHelper.GetState(app.TargetPath).StartsWith("Allowed", StringComparison.Ordinal);
+        if (!_release(app.TargetPath, grant))
+            throw new InvalidOperationException("Windows did not confirm removal. The EXE is still registered.");
+        try
+        {
+            if (grant && !app.MatchesFile()) throw new InvalidDataException("SHA-256 mismatch. Check for a changed or updated EXE.");
+            Save(_catalog with { Applications = _catalog.Applications.Where(a => a != app).ToArray() });
+        }
+        catch
+        {
+            if (File.Exists(app.TargetPath)) Set(app.TargetPath, false);
+            throw;
+        }
     }
 
     public RunningApp Run(string path, int minutes)

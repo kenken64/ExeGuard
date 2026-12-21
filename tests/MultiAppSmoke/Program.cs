@@ -23,18 +23,47 @@ var second = Path.Combine(folder, "HelloWorld2.exe");
 var pass = Guid.NewGuid().ToString("N");
 var replacement = Guid.NewGuid().ToString("N");
 bool decline = false;
+var enrolled = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 bool SetPermission(string path, bool allow)
 {
     // Only change ACLs on disposable copies owned by this test account.
     if (path != first && path != second) throw new InvalidOperationException("Unexpected test path.");
-    return !decline && PermissionHelper.RunIcacls(path, allow) == 0;
+    if (decline || PermissionHelper.RunIcacls(path, allow) != 0) return false;
+    enrolled.Add(path);
+    return true;
 }
 
-AppAccess Open(string password) => new(store, store.Load(), password, setPermission: SetPermission);
+bool Release(string path, bool grant)
+{
+    if (decline || (grant && !SetPermission(path, true))) return false;
+    enrolled.Remove(path);
+    return true;
+}
+
+AppAccess Open(string password, bool firstRegistration = false) => new(store, store.Load(), password,
+    firstRegistration, SetPermission, enrolled.Contains, Release);
 try
 {
     File.Copy(args[0], first);
     File.Copy(args[0], second);
+    var target = StartupTarget.Capture(first);
+    Check(SetPermission(first, true), "prepare direct access");
+    dynamic scheduler = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service", true)!)!;
+    scheduler.Connect();
+    dynamic task = StartupLock.TaskDefinition(scheduler);
+    Check(task.Triggers.Count == 1 && task.Triggers[1].Type == 8 && task.Triggers[1].Enabled &&
+          !task.Settings.DisallowStartIfOnBatteries && !task.Settings.StopIfGoingOnBatteries &&
+          task.Actions.Count == 1 && task.Actions[1].Arguments == StartupLock.BootArgument,
+          "Windows boot trigger runs on battery without a user logon");
+    scheduler.GetFolder(@"\").RegisterTaskDefinition("ExeGuard validation", task, 1, "SYSTEM", null, 5, null);
+    Check(StartupLock.Recover(["{}", "malformed", JsonSerializer.Serialize(target)], Console.WriteLine) == 2,
+        "continue after bad startup records and report failures");
+    Check(AppAccess.IsLocked(first) && StartupTarget.Capture(first) == target, "boot lock denies Users RX");
+    Reject<UnauthorizedAccessException>(() => File.OpenRead(first).Dispose(), "boot lock blocks reading");
+    target.Relock();
+    Check(SetPermission(first, true) && !AppAccess.IsLocked(first), "normal unlock after repeated boot lock");
+    Reject<InvalidDataException>(() => (target with { TargetPath = second }).Relock(), "refuse a different file with identical bytes");
+    Check(!AppAccess.IsLocked(second), "leave replacement permissions intact");
     var master = AppCatalog.Create(pass, []);
     var legacy = JsonSerializer.Serialize(new
     {
@@ -55,6 +84,12 @@ try
     Reject<InvalidOperationException>(() => Open(pass).Register(second), "reject duplicate path");
     Open(pass).SetAccess(second, true);
     Check(AppAccess.IsLocked(first) && !AppAccess.IsLocked(second), "unlock only second");
+    enrolled.Remove(second);
+    decline = true;
+    Reject<InvalidOperationException>(() => Open(pass).Run(second, 1), "reject timed access when legacy enrollment fails");
+    decline = false;
+    Open(pass).SetAccess(second, true);
+    Check(enrolled.Contains(second), "protect previously unlocked registrations");
     Open(pass).ChangePasscode(replacement);
     Reject<UnauthorizedAccessException>(() => Open(pass).Remove(first), "old passcode cannot remove");
     Check(!File.ReadAllText(config).Contains(replacement), "no plaintext master");
@@ -89,7 +124,7 @@ try
     }
     Check(store.Load()!.Applications.Select(a => a.Minutes).SequenceEqual([1, 2]), "save both durations");
     Open(replacement).Remove(second);
-    Check(AppAccess.IsLocked(first) && !AppAccess.IsLocked(second) &&
+    Check(AppAccess.IsLocked(first) && !AppAccess.IsLocked(second) && enrolled.SetEquals([first]) &&
         store.Load()!.Applications.Single().TargetPath == first, "remove and restore only second");
     Open(replacement).Remove(first);
     Check(store.Load()!.Applications.Length == 0, "empty list retains master");
@@ -97,7 +132,7 @@ try
     File.WriteAllText(config, "{}");
     Reject<InvalidDataException>(() => store.Load(), "reject damaged configuration");
     File.Delete(config);
-    var setup = new AppAccess(store, null, pass, firstRegistration: true, setPermission: SetPermission);
+    var setup = Open(pass, firstRegistration: true);
     setup.Register(first);
     setup.Register(second);
     Check(store.Load()!.Applications.Length == 2 && AppAccess.IsLocked(first) && AppAccess.IsLocked(second),
@@ -106,7 +141,8 @@ try
     File.Delete(second);
     Reject<FileNotFoundException>(() => Open(pass).Remove(second), "require confirmation before forgetting missing EXE");
     Open(pass).Remove(second, confirmMissing: true);
-    Check(store.Load()!.Applications.Single().TargetPath == first, "forget missing EXE without losing other apps");
+    Check(store.Load()!.Applications.Single().TargetPath == first && enrolled.SetEquals([first]),
+        "forget missing EXE and its startup lock without losing other apps");
 }
 finally
 {

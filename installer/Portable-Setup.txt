@@ -1,0 +1,25 @@
+ExeGuard for Windows 11 x64
+
+1. Extract the entire ZIP. Open ExeGuardGui.exe on the PC you want to protect.
+2. On a new PC, choose Add EXE and set a master passcode. To upgrade, use
+   the same Windows account as before, check the listed paths and click
+   Lock All. Lock All ends active timers and locks the files immediately.
+3. Approve the Windows administrator prompts. Click Refresh and confirm
+   "All apps lock at Windows startup" and "Locked" for each EXE.
+
+Windows startup ends both timed access and manual unlocks. A protected copy
+of ExeGuard runs from Program Files through Windows Task Scheduler at boot.
+The portable folder can move after setup. Each PC needs its own setup.
+The ZIP contains no registrations or passcodes.
+
+Use a fixed NTFS drive. If a game update replaces an EXE, check the new
+file and register it again. Keep ExeGuard open for timer expiry. Owners
+and administrators can change permissions independently of ExeGuard.
+
+Before deleting ExeGuard, use Remove for each app you want to unlock.
+To remove the machine-wide startup task, open an administrator terminal
+in the extracted folder and run this command.
+
+    .\ExeGuard.exe --uninstall-startup-lock
+
+Removing the task alone leaves existing file permissions in place.

@@ -1,4 +1,4 @@
-#define MyAppVersion "0.5.0"
+#define MyAppVersion "0.5.1"
 [Setup]
 AppId={{A7BBDA5B-BAC0-4CDA-8842-7D0B9B4476E8}
 AppName=ExeGuard
@@ -22,3 +22,7 @@ Source: "..\publish-hello\HelloWorld.exe"; DestDir: "{app}"; Flags: ignoreversio
 Name: "{group}\ExeGuard"; Filename: "{app}\ExeGuardGui.exe"
 Name: "{group}\ExeGuard Command Prompt"; Filename: "{cmd}"; Parameters: "/k cd /d ""{app}"""; IconFilename: "{app}\ExeGuard.exe"
 Name: "{group}\Uninstall ExeGuard"; Filename: "{uninstallexe}"
+[Run]
+Filename: "{app}\ExeGuard.exe"; Parameters: "--refresh-startup-lock"; Flags: runhidden waituntilterminated
+[UninstallRun]
+Filename: "{app}\ExeGuard.exe"; Parameters: "--uninstall-startup-lock"; Flags: runhidden waituntilterminated; RunOnceId: "RemoveStartupLock"

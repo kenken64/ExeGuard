@@ -8,18 +8,17 @@ internal static class Program
     {
         try
         {
-            if (args.Length == 3 && args[0] == "--internal-acl")
-            {
-                if (!PermissionHelper.IsValidInternalMode(args[1])) return 2;
-                return PermissionHelper.RunInternal(args[1] == "allow", args[2]);
-            }
+            if (args is [StartupLock.BootArgument]) return StartupLock.Run();
+            if (args is ["--refresh-startup-lock"]) return StartupLock.RefreshWorker();
+            if (args is ["--uninstall-startup-lock"]) return StartupLock.Uninstall();
+            if (args is ["--internal-acl", var mode, var file]) return PermissionHelper.RunInternal(mode, file);
 
             if (args.Length == 0) { Usage(); return 0; }
             var command = args[0].ToLowerInvariant();
             if (command is "allow" or "deny" && args.Length == 2)
             {
                 // Administrator recovery remains available with a missing or damaged catalog.
-                bool ok = PermissionHelper.Set(Path.GetFullPath(args[1]), command == "allow");
+                bool ok = PermissionHelper.Request(Path.GetFullPath(args[1]), command);
                 Console.WriteLine($"{(ok ? "Confirmed" : "Failed")}: {args[1]} — {PermissionHelper.GetState(args[1])}");
                 return ok ? 0 : 1;
             }
@@ -47,8 +46,30 @@ internal static class Program
                         catch (IOException ex) { integrity = "UNKNOWN (" + ex.Message + ")"; }
                         Console.WriteLine($"Target: {app.TargetPath}\nExpected SHA-256: {app.Sha256}\nIntegrity: {integrity}");
                         Console.WriteLine($"Execute permission: {PermissionHelper.GetState(app.TargetPath)}\nDuration: {app.Minutes} minutes");
+                        Console.WriteLine($"Lock at Windows startup: {(StartupLock.Covers(app.TargetPath) ? "Enabled" : "Not verified")}");
                     }
                     return 0;
+                case "enable-startup-lock" when args.Length == 1:
+                    var failedEnrollment = false;
+                    foreach (var app in catalog.Applications)
+                    {
+                        try
+                        {
+                            using var lease = Store.Reserve(app.TargetPath);
+                            Store.CheckCurrent(catalog);
+                            if (!AppAccess.IsLocked(app.TargetPath) && !app.MatchesFile())
+                                throw new InvalidDataException("Registered EXE changed. Check the file first.");
+                            if (!PermissionHelper.Request(app.TargetPath, "enroll"))
+                                throw new InvalidOperationException("Could not verify startup protection.");
+                            Console.WriteLine($"Startup lock enabled: {app.TargetPath}");
+                        }
+                        catch (Exception ex)
+                        {
+                            failedEnrollment = true;
+                            Console.Error.WriteLine($"{app.TargetPath} — {ex.Message}");
+                        }
+                    }
+                    return failedEnrollment ? 1 : 0;
                 case "run" when args.Length is 2 or 3:
                     if (!int.TryParse(args[1], out var minutes) || minutes is < 1 or > 1440)
                         throw new ArgumentException("Choose a duration of 1 to 1440 minutes.");
@@ -128,6 +149,7 @@ internal static class Program
         ExeGuard — one master passcode per Windows account
           ExeGuard register <path-to-exe>
           ExeGuard status [path-to-exe]
+          ExeGuard enable-startup-lock  (enroll existing registrations)
           ExeGuard run <minutes: 1..1440> [path-to-exe]
           ExeGuard lock|unlock|remove [path-to-exe]
           ExeGuard lock-all|unlock-all

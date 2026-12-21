@@ -22,7 +22,7 @@ jobs:
         run: dotnet publish src/ExeGuard.Gui/ExeGuard.Gui.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o publish-gui
       - name: Publish HelloWorld test executable
         run: dotnet publish src/HelloWorld/HelloWorld.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o publish-hello
-      - name: Test master passcode, registration upgrade and two concurrent EXEs
+      - name: Test startup recovery, registration upgrades and concurrent sessions
         run: dotnet run --project tests/MultiAppSmoke -c Release -- publish-hello/HelloWorld.exe
       - name: Verify published executables exist
         shell: pwsh
@@ -40,7 +40,7 @@ jobs:
       - name: Create portable zip
         shell: pwsh
         run: |
-          Compress-Archive -LiteralPath @('publish\ExeGuard.exe', 'publish-gui\ExeGuardGui.exe', 'publish-hello\HelloWorld.exe') -DestinationPath 'dist\ExeGuard-Portable.zip' -CompressionLevel Optimal
+          Compress-Archive -LiteralPath @('publish\ExeGuard.exe', 'publish-gui\ExeGuardGui.exe', 'publish-hello\HelloWorld.exe', 'installer\Portable-Setup.txt') -DestinationPath 'dist\ExeGuard-Portable.zip' -CompressionLevel Optimal
           if (!(Test-Path 'dist\ExeGuard-Portable.zip')) { throw 'Portable zip was not created' }
       - uses: actions/upload-artifact@v4
         with:
@@ -66,7 +66,11 @@ jobs:
           $tag = "${{ github.ref_name }}"
           $assets = @('dist/ExeGuard-Setup.exe', 'dist/ExeGuard-Portable.zip', 'publish-gui/ExeGuardGui.exe', 'publish-hello/HelloWorld.exe', 'assets/ExeGuard.ico')
           $notes = @'
-          **Multiple applications with one master passcode**
+          **Automatic locking at Windows startup**
+
+          A restart ends timed access and manual unlocks. On each PC, extract the portable ZIP or run the installer. For existing registrations, check the paths and choose **Lock All**. New registrations enroll automatically. Approve the administrator prompts, then click **Refresh** and confirm **All apps lock at Windows startup**.
+
+          Windows Task Scheduler runs a protected copy from Program Files at boot. Use regular EXEs on a fixed NTFS drive. If a game update replaces a file, check and register it again.
 
           Open ExeGuard under your original Windows account. Your existing registration appears automatically and its passcode becomes the master passcode. Choose **Add EXE** to select one or more additional applications. You can leave the first EXE locked.
 

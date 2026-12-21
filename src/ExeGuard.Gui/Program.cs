@@ -337,10 +337,10 @@ internal static class Program
     private static void Main(string[] args)
     {
         // Hidden elevated-helper mode (see PermissionHelper.Set).
-        if (args.Length >= 3 && args[0] == "--internal-acl")
+        if (args is [StartupLock.BootArgument]) { Environment.ExitCode = StartupLock.Run(); return; }
+        if (args is ["--internal-acl", var mode, var file])
         {
-            if (!PermissionHelper.IsValidInternalMode(args[1])) { Environment.ExitCode = 2; return; }
-            Environment.ExitCode = PermissionHelper.RunInternal(args[1] == "allow", args[2]);
+            Environment.ExitCode = PermissionHelper.RunInternal(mode, file);
             return;
         }
 

@@ -9,7 +9,9 @@ administrators can always change its ACLs back themselves** (e.g. Explorer →
 Properties → Security for a file in your own folder); a copy of the EXE made
 before locking is unaffected; closing the ExeGuard window/console can prevent
 expiry termination/revocation; a spawned child may escape process-tree tracking.
-Configuration is stored in per-user LocalAppData and is not tamper-resistant.
+The per-user catalog in LocalAppData is not tamper-resistant. A separate
+Windows startup task restores the locks after a restart. It cannot enforce
+timer expiry while the launcher is closed.
 Do not use for parental control, kiosk enforcement, or adversarial
 administrator protection.
 
@@ -33,6 +35,7 @@ Open the installed ExeGuard Command Prompt shortcut:
     ExeGuard register "C:\Games\Example\game.exe"
     ExeGuard register "C:\Games\Second\another.exe"
     ExeGuard status
+    ExeGuard enable-startup-lock
     ExeGuard run 15 "C:\Games\Example\game.exe"
     ExeGuard unlock "C:\Games\Second\another.exe"
     ExeGuard lock "C:\Games\Second\another.exe"
@@ -52,6 +55,41 @@ For ordinary EXEs it starts the program in a private Windows job. The timer
 continues if the first process exits while its children are still running.
 ExeGuard ends the job at expiry or Stop and requests a new lock. Keep the
 ExeGuard window/console open for the whole session.
+
+## Automatic locking at Windows startup
+
+**Run**, **Unlock** and **Unlock All** grant access only until the next lock
+or Windows startup. A restart ends timed access even if time was left.
+Simply closing and reopening ExeGuard does not end a manual unlock.
+
+- **Upgrading from an older build?** Check the paths, then click **Lock All**
+  to lock them now and enable startup protection. To keep current access
+  until the next boot, run `ExeGuard enable-startup-lock` instead. Approve
+  the Windows prompts. Confirm the startup indicator or check each file
+  with `ExeGuard status`.
+- New registrations enroll automatically. Before granting access, the
+  published GUI and CLI require a working startup task. Windows administrator
+  approval covers both enrollment and the permission change. Use an ordinary
+  EXE on a fixed local NTFS drive without hard links or symbolic links.
+- The task **ExeGuard - Lock registered applications at startup** runs as
+  SYSTEM at boot, including on battery. It uses a protected copy in
+  `%ProgramFiles%\ExeGuard Startup`. It reads approved paths and NTFS file
+  IDs from `HKLM\SOFTWARE\ExeGuard\StartupLocks`. It never opens a user's
+  passcode catalog, grants access or starts the registered programs.
+- The task runs when Task Scheduler starts. Access may still be possible
+  before it completes. An unavailable drive, a disabled task or a replaced
+  file can prevent recovery. A nonzero **Last Run Result** indicates an
+  error. Use **Refresh** to check actual permissions. Check any changed
+  EXE before removing and registering it again.
+- **Remove** clears the file's startup entry. Administrator recovery with
+  `ExeGuard allow` also clears that entry. These permissions and startup
+  entries apply to the whole computer, even if several users registered
+  the same path.
+- Remove applications before uninstalling if you want them unlocked.
+  Uninstalling deletes the startup task, its worker and its entries.
+  It leaves NTFS permissions in place. For a portable installation, run
+  `ExeGuard --uninstall-startup-lock` from an administrator console to
+  remove the machine-wide startup feature.
 
 ## Timed access for VALORANT
 
@@ -93,7 +131,7 @@ not undo successful operations on other files.
 
 | Action | Result |
 | --- | --- |
-| **Unlock** | Restores direct access without launching the EXE or starting a timer. Access continues after closing ExeGuard. |
+| **Unlock** | Restores direct access without starting a timer. Access ends at the next lock or Windows startup. |
 | **Lock now** | Restricts direct access again. During a timed session it stops the session immediately without asking for the passcode again. |
 | **Run** | Starts timed access. ExeGuard requests a new lock on expiry, Stop or when an ordinary program and its children have exited. |
 | **Stop** | Ends only the selected session and requests a new lock. |
@@ -180,7 +218,7 @@ fails because ExeGuard cannot read it to calculate the hash.
 
 ## Production roadmap
 1. Replace console runner with a persistent Windows Service and authenticated named-pipe IPC.
-2. Add service-side timer persistence and recovery after reboot; terminate sessions at expiry.
+2. Enforce timer expiry independently of the launcher. Keep the startup lock as a fallback.
 3. Use a Windows-supported execution-control policy (App Control for Business / WDAC),
    test policy deployment, rollback and recovery in a VM. Do not rely on filenames alone.
 4. Add signed binary identity verification and protected policy configuration.
@@ -191,7 +229,8 @@ fails because ExeGuard cannot read it to calculate the hash.
 ## Notes
 - After publishing HelloWorld, run `dotnet run --project tests/MultiAppSmoke -c Release -- publish-hello/HelloWorld.exe`.
   This tests two temporary copies with real NTFS permissions, a legacy
-  registration, simultaneous timers, passcode changes and removal. It uses
+  registration, simultaneous timers, passcode changes, removal, the Windows
+  boot trigger and recovery against original and replaced files. It uses
   the test account's file ownership in place of an interactive UAC prompt.
 - Run `dotnet run --project tests/TimedSessionSmoke -c Release` on Windows to
   exercise a launcher handoff and a simulated external game start. The test

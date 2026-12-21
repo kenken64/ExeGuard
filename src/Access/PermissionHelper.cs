@@ -39,19 +39,23 @@ internal static class PermissionHelper
         }
     }
 
-    // Grants (allow) or revokes (deny) ReadAndExecute for Users. When not
-    // elevated, relaunches this same EXE hidden (`--internal-acl ...`) via the
-    // standard Windows UAC "runas" verb and waits for it. Returns true only
-    // when the resulting ACL state matches the requested state.
-    internal static bool Set(string path, bool allowExecute)
+    internal static bool Set(string path, bool allowExecute) =>
+        Request(path, allowExecute ? "unlock" : "lock");
+
+    internal static bool Release(string path, bool restoreAccess) =>
+        restoreAccess ? Request(path, "allow") : !StartupLock.Enrolled(path) || Request(path, "forget");
+
+    // Enroll and change permissions in the same administrator approval.
+    internal static bool Request(string path, string mode)
     {
+        if (!IsValidInternalMode(mode)) throw new ArgumentException("Unknown permission operation.");
+        int exitCode;
         try
         {
-            if (!File.Exists(path) || !IsNtfs(path)) return false;
-            int exitCode;
+            if (mode != "forget" && (!File.Exists(path) || !IsNtfs(path))) return false;
             if (IsElevated())
             {
-                exitCode = RunIcacls(path, allowExecute);
+                exitCode = RunInternal(mode, path);
             }
             else
             {
@@ -64,18 +68,13 @@ internal static class PermissionHelper
                     UseShellExecute = true
                 };
                 startInfo.ArgumentList.Add("--internal-acl");
-                startInfo.ArgumentList.Add(allowExecute ? "allow" : "deny");
+                startInfo.ArgumentList.Add(mode);
                 startInfo.ArgumentList.Add(path);
                 using var helper = Process.Start(startInfo);
                 if (helper == null) return false;
                 helper.WaitForExit();
                 exitCode = helper.ExitCode;
             }
-            if (exitCode != 0) return false;
-            string state = GetState(path);
-            return allowExecute
-                ? state.StartsWith("Allowed", StringComparison.Ordinal)
-                : state.StartsWith("Locked", StringComparison.Ordinal);
         }
         catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
         {
@@ -85,18 +84,42 @@ internal static class PermissionHelper
         {
             return false;
         }
+        if (exitCode == 3)
+            throw new InvalidOperationException("Startup protection failed. Use a published build and check Task Scheduler, administrator approval and the NTFS file. " + GetState(path));
+        if (exitCode != 0) return false;
+        if (mode == "forget") return !StartupLock.Enrolled(path);
+        if (mode == "enroll") return StartupLock.Covers(path);
+        return GetState(path).StartsWith(mode is "allow" or "unlock" ? "Allowed" : "Locked", StringComparison.Ordinal);
     }
 
     // Entry point for the elevated helper child. Refuses to run unelevated so
     // the ACL change can never happen without the Windows admin prompt.
-    internal static int RunInternal(bool allowExecute, string path)
+    internal static int RunInternal(string mode, string path)
     {
-        if (!IsElevated()) return 2;
-        try { return RunIcacls(path, allowExecute); }
-        catch { return 1; }
+        if (!IsElevated() || !IsValidInternalMode(mode)) return 2;
+        try
+        {
+            path = Path.GetFullPath(path);
+            if (mode == "forget") { StartupLock.Forget(path); return 0; }
+            if (!File.Exists(path) || !IsNtfs(path)) return 1;
+            if (mode is "unlock" or "enroll")
+            {
+                // Never open an access window until recovery is durable.
+                StartupLock.Enroll(path);
+                if (mode == "enroll") return 0;
+            }
+            int result = RunIcacls(path, mode is "allow" or "unlock");
+            if (result != 0) return 1;
+            // A broken scheduler must never prevent a requested lock.
+            if (mode == "lock") StartupLock.Enroll(path);
+            if (mode == "allow") StartupLock.Forget(path);
+            return 0;
+        }
+        catch (Exception ex) { Console.Error.WriteLine(ex.Message); return 3; }
     }
 
-    internal static bool IsValidInternalMode(string mode) => mode is "allow" or "deny";
+    private static bool IsValidInternalMode(string mode) =>
+        mode is "allow" or "deny" or "lock" or "unlock" or "enroll" or "forget";
 
     private static bool IsNtfs(string path)
     {
