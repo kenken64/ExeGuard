@@ -6,6 +6,7 @@ internal sealed class AppAccess
     private readonly Func<string, bool, bool> _set;
     private readonly Func<string, bool> _covered;
     private readonly Func<string, bool, bool> _release;
+    private readonly Func<string, bool> _timedGame;
     private AppCatalog? _saved;
     private AppCatalog _catalog;
 
@@ -15,6 +16,8 @@ internal sealed class AppAccess
     {
         _store = store;
         _set = setPermission ?? PermissionHelper.Set;
+        _timedGame = setPermission == null ? path => PermissionHelper.Request(path, "timed-game")
+            : path => setPermission(path, true);
         _covered = covered ?? StartupLock.Covers;
         _release = release ?? PermissionHelper.Release;
         _store.CheckCurrent(displayed);
@@ -45,9 +48,18 @@ internal sealed class AppAccess
 
     private void Set(string path, bool allow)
     {
-        if (!_set(path, allow))
-            throw new InvalidOperationException($"Windows did not confirm {(allow ? "unlock" : "lock")}. " +
-                $"Check the administrator prompt and file permissions. {PermissionHelper.GetState(path)}");
+        try
+        {
+            if (!_set(path, allow))
+                throw new InvalidOperationException($"Windows did not confirm {(allow ? "unlock" : "lock")}. " +
+                    $"Check the administrator prompt and file permissions. {PermissionHelper.GetState(path)}");
+            _store.History.Write(path, allow ? "Unlocked" : "Locked");
+        }
+        catch (Exception ex)
+        {
+            _store.History.Write(path, allow ? "Unlock failed" : "Lock failed", ex.Message);
+            throw;
+        }
     }
 
     public void Register(string path)
@@ -66,6 +78,7 @@ internal sealed class AppAccess
         // Save before locking so even an interrupted UAC prompt leaves a
         // recoverable registration. Never overwrite an unrelated EXE.
         Save(_catalog with { Applications = [.. _catalog.Applications, app] });
+        _store.History.Write(path, "Registered");
         try { Set(path, false); }
         catch (Exception ex) { throw new InvalidOperationException("Registered, but the lock was not confirmed. " + ex.Message, ex); }
     }
@@ -75,7 +88,26 @@ internal sealed class AppAccess
         string path = app.TargetPath;
         if (!File.Exists(path)) throw new FileNotFoundException("Registered EXE is missing or inaccessible.");
         bool grant = !PermissionHelper.GetState(path).StartsWith("Allowed", StringComparison.Ordinal);
-        if (grant) Set(path, true);
+        bool game = TimedSession.IsValorant(path);
+        if (game)
+        {
+            // Readable game updates can be rejected before lifting the lock.
+            bool changed;
+            try { changed = !app.MatchesFile(); }
+            catch (UnauthorizedAccessException) { changed = false; } // legacy RX lock
+            if (changed)
+            {
+                Set(path, false);
+                _store.History.Write(path, "Update detected", "Kept locked pending review.");
+                throw new InvalidDataException("VALORANT changed. Verify the update, then use Review update to approve and lock it.");
+            }
+        }
+        if (game && timed)
+        {
+            if (!_timedGame(path)) throw new IOException("Windows could not confirm protected timed access.");
+            _store.History.Write(path, "Unlocked", "Timed access with updates blocked.");
+        }
+        else if (grant || (game && UpdateGuard.Active(path))) Set(path, true);
         try
         {
             if (!app.MatchesFile()) throw new InvalidDataException("SHA-256 mismatch. Check for a changed or updated EXE.");
@@ -93,13 +125,36 @@ internal sealed class AppAccess
         }
     }
 
+    internal void ReviewUpdate(string path, Func<string, string, bool> approve)
+    {
+        var app = _catalog.Find(path);
+        if (!TimedSession.IsValorant(app.TargetPath)) throw new ArgumentException("Choose the registered VALORANT executable.");
+        using var lease = _store.Reserve(app.TargetPath);
+        _store.CheckCurrent(_saved);
+        Set(app.TargetPath, false);
+        var identity = StartupTarget.Capture(app.TargetPath);
+        using var hold = identity.HoldForUpdates();
+        string hash = RegisteredApp.HashFile(app.TargetPath);
+        if (!approve(app.Sha256, hash))
+        {
+            _store.History.Write(app.TargetPath, "Update declined", "File remains locked.");
+            return;
+        }
+        if (StartupTarget.Capture(app.TargetPath) != identity) throw new IOException("The reviewed file changed. Try again.");
+        Save(_catalog with { Applications = _catalog.Applications
+            .Select(a => a == app ? a with { Sha256 = hash } : a).ToArray() });
+        _store.History.Write(app.TargetPath, "Update approved", "Verified registration saved. File remains locked.");
+    }
+
     public void SetAccess(string path, bool allow)
     {
         var app = _catalog.Find(path);
         using var lease = _store.Reserve(app.TargetPath);
         _store.CheckCurrent(_saved);
         if (allow) GrantVerified(app, timed: false);
-        else if (!IsLocked(app.TargetPath) || !_covered(app.TargetPath)) Set(app.TargetPath, false);
+        else if (!IsLocked(app.TargetPath) || !_covered(app.TargetPath) ||
+                 (TimedSession.IsValorant(app.TargetPath) && !UpdateGuard.Active(app.TargetPath)))
+            Set(app.TargetPath, false);
     }
 
     public void Remove(string path, bool confirmMissing = false)
@@ -120,6 +175,7 @@ internal sealed class AppAccess
         {
             if (grant && !app.MatchesFile()) throw new InvalidDataException("SHA-256 mismatch. Check for a changed or updated EXE.");
             Save(_catalog with { Applications = _catalog.Applications.Where(a => a != app).ToArray() });
+            _store.History.Write(app.TargetPath, "Removed", grant ? "Restored direct access." : "Registration removed.");
         }
         catch
         {
@@ -143,10 +199,12 @@ internal sealed class AppAccess
                     Save(_catalog with { Applications = _catalog.Applications
                         .Select(a => a == app ? a with { Minutes = minutes } : a).ToArray() });
                 var session = TimedSession.Start(app.TargetPath, TimeSpan.FromMinutes(minutes));
-                return new RunningApp(app.TargetPath, session, lease, _set);
+                _store.History.Write(app.TargetPath, "Timer started", $"{minutes} min. {session.StartMessage}");
+                return new RunningApp(app.TargetPath, session, lease, _set, _store.History);
             }
             catch (Exception ex)
             {
+                _store.History.Write(app.TargetPath, "Start failed", ex.Message);
                 try { Set(app.TargetPath, false); }
                 catch (Exception rollback) { throw new InvalidOperationException(ex.Message + " Re-lock failed. " + rollback.Message, ex); }
                 throw;
@@ -156,7 +214,8 @@ internal sealed class AppAccess
     }
 }
 
-internal sealed class RunningApp(string path, TimedSession session, IDisposable lease, Func<string, bool, bool> setPermission)
+internal sealed class RunningApp(string path, TimedSession session, IDisposable lease,
+    Func<string, bool, bool> setPermission, ActivityLog history)
 {
     public TimedSession Session => session;
     public async Task<string> FinishAsync(Action<string> log)
@@ -164,12 +223,31 @@ internal sealed class RunningApp(string path, TimedSession session, IDisposable 
         using (lease)
         using (session)
         {
-            try { log(await session.WaitAsync()); }
+            try
+            {
+                var outcome = await session.WaitAsync();
+                history.Write(path, "Timer ended", outcome);
+                log(outcome);
+            }
+            catch (Exception ex)
+            {
+                history.Write(path, "Timer failed", ex.Message);
+                throw;
+            }
             finally
             {
                 log("Locking again. Approve the Windows prompt if asked.");
-                if (!await Task.Run(() => setPermission(path, false)))
-                    throw new InvalidOperationException("Could not confirm the lock. Check the EXE and use Lock now.");
+                try
+                {
+                    if (!await Task.Run(() => setPermission(path, false)))
+                        throw new InvalidOperationException("Could not confirm the lock. Check the EXE and use Lock now.");
+                    history.Write(path, "Locked", "Timed access ended.");
+                }
+                catch (Exception ex)
+                {
+                    history.Write(path, "Lock failed", ex.Message);
+                    throw;
+                }
             }
             return "Locked again.";
         }

@@ -78,18 +78,23 @@ internal static class PermissionHelper
         }
         catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
         {
-            return false; // User declined the Windows UAC prompt.
+            throw new InvalidOperationException("Windows administrator approval was cancelled.", ex);
         }
-        catch
-        {
-            return false;
-        }
+        if (exitCode == 5)
+            throw new UnauthorizedAccessException($"Windows denied permission to change {Path.GetFileName(path)}. Check whether the administrator account can change permissions on this file. {GetState(path)}");
+        if (exitCode == 4)
+            throw new InvalidOperationException("Use a regular EXE on a fixed NTFS drive without hard links or symbolic links.");
+        if (exitCode == 6)
+            throw new InvalidOperationException("Windows could not configure blocked attempts. Check File System failure auditing and the file's auditing permissions.");
+        if (exitCode == 7)
+            throw new InvalidOperationException("Update protection could not be confirmed. Close Riot Client, finish any repair and use Lock now again. " + GetState(path));
         if (exitCode == 3)
             throw new InvalidOperationException("Startup protection failed. Use a published build and check Task Scheduler, administrator approval and the NTFS file. " + GetState(path));
         if (exitCode != 0) return false;
+        if (mode is "monitor-on" or "monitor-off") return AttemptAudit.Configured(path) == (mode == "monitor-on");
         if (mode == "forget") return !StartupLock.Enrolled(path);
         if (mode == "enroll") return StartupLock.Covers(path);
-        return GetState(path).StartsWith(mode is "allow" or "unlock" ? "Allowed" : "Locked", StringComparison.Ordinal);
+        return GetState(path).StartsWith(mode is "allow" or "unlock" or "timed-game" ? "Allowed" : "Locked", StringComparison.Ordinal);
     }
 
     // Entry point for the elevated helper child. Refuses to run unelevated so
@@ -102,24 +107,71 @@ internal static class PermissionHelper
             path = Path.GetFullPath(path);
             if (mode == "forget") { StartupLock.Forget(path); return 0; }
             if (!File.Exists(path) || !IsNtfs(path)) return 1;
+            if (mode == "timed-game")
+            {
+                if (!TimedSession.IsValorant(path)) return 2;
+                var game = StartupLock.ValidateTarget(path);
+                game.Relock();
+                StartupLock.Enroll(path);
+                try { UpdateGuard.Start(path); }
+                catch (Exception ex) { Console.Error.WriteLine(ex.Message); return 7; }
+                game.ApplyLock(false);
+                return 0;
+            }
+            if (mode is "monitor-on" or "monitor-off")
+            {
+                try
+                {
+                    if (mode == "monitor-on")
+                    {
+                        if (!StartupLock.MatchesTarget(path)) throw new InvalidOperationException("Use Lock now first.");
+                        StartupLock.Enroll(path);
+                        AttemptAudit.Enable(path);
+                    }
+                    else AttemptAudit.Disable(path);
+                    return 0;
+                }
+                catch (Exception ex) { Console.Error.WriteLine(ex.Message); return 6; }
+            }
             if (mode is "unlock" or "enroll")
             {
                 // Never open an access window until recovery is durable.
                 StartupLock.Enroll(path);
-                if (mode == "enroll") return 0;
+                if (mode == "enroll")
+                {
+                    if (TimedSession.IsValorant(path) && AppAccess.IsLocked(path))
+                    {
+                        StartupTarget.Capture(path).Relock();
+                        UpdateGuard.Start(path);
+                    }
+                    return 0;
+                }
             }
-            int result = RunIcacls(path, mode is "allow" or "unlock");
-            if (result != 0) return 1;
+            if (mode is "allow" or "unlock") UpdateGuard.Stop(path);
+            if (mode is "allow" or "deny")
+            {
+                if (RunIcacls(path, mode == "allow") != 0) return 5;
+            }
+            else StartupLock.ValidateTarget(path).ApplyLock(mode == "lock");
             // A broken scheduler must never prevent a requested lock.
-            if (mode == "lock") StartupLock.Enroll(path);
+            if (mode == "lock")
+            {
+                StartupLock.Enroll(path);
+                try { UpdateGuard.Start(path); }
+                catch (Exception ex) { Console.Error.WriteLine(ex.Message); return 7; }
+                if (AttemptAudit.Configured(path) && !AttemptAudit.Active(path)) AttemptAudit.Enable(path);
+            }
             if (mode == "allow") StartupLock.Forget(path);
             return 0;
         }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or Win32Exception { NativeErrorCode: 5 })
+        { Console.Error.WriteLine(ex.Message); return 5; }
+        catch (InvalidDataException ex) { Console.Error.WriteLine(ex.Message); return 4; }
         catch (Exception ex) { Console.Error.WriteLine(ex.Message); return 3; }
     }
 
     private static bool IsValidInternalMode(string mode) =>
-        mode is "allow" or "deny" or "lock" or "unlock" or "enroll" or "forget";
+        mode is "allow" or "deny" or "lock" or "unlock" or "enroll" or "forget" or "monitor-on" or "monitor-off" or "timed-game";
 
     private static bool IsNtfs(string path)
     {
@@ -140,7 +192,7 @@ internal static class PermissionHelper
             if (remove != 0) return remove;
             return RunIcaclsCore(path, "/grant", UsersSid + ":RX");
         }
-        return RunIcaclsCore(path, "/deny", UsersSid + ":(RX)");
+        return RunIcaclsCore(path, "/deny", UsersSid + ":(RD,X)");
     }
 
     private static int RunIcaclsCore(string path, params string[] args)

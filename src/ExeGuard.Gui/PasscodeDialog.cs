@@ -17,11 +17,14 @@ internal sealed class PasscodeDialog : Form
         BackColor = Color.FromArgb(11, 52, 5);
         ForeColor = Color.FromArgb(207, 255, 161);
         int y = 16;
-        void Field(string label, TextBox box)
+        void Field(string label, NoCopyPasswordTextBox box)
         {
             Controls.Add(new Label { Text = label, AutoSize = true, Location = new Point(16, y + 2) });
             box.SetBounds(158, y, 224, 24);
             Controls.Add(box);
+            var visibility = box.VisibilityButton();
+            visibility.SetBounds(390, y - 4, 72, 30);
+            Controls.Add(visibility);
             y += 36;
         }
         if (current) Field("Master passcode", _current);
@@ -35,8 +38,8 @@ internal sealed class PasscodeDialog : Form
         }
         var cancel = new SkinButton { Text = "Cancel", DialogResult = DialogResult.Cancel };
         var ok = new SkinButton { Text = "Continue", GlowGreen = true, Name = "ContinueButton" };
-        cancel.SetBounds(155, y, 108, 32);
-        ok.SetBounds(271, y, 112, 32);
+        cancel.SetBounds(234, y, 108, 32);
+        ok.SetBounds(350, y, 112, 32);
         ok.Click += (_, _) =>
         {
             if (current && Current.Length == 0 || create && (Replacement.Length < 8 || Replacement != _confirmation.Text))
@@ -50,7 +53,7 @@ internal sealed class PasscodeDialog : Form
         Controls.AddRange([cancel, ok]);
         CancelButton = cancel;
         AcceptButton = ok;
-        ClientSize = new Size(400, y + 48);
+        ClientSize = new Size(480, y + 48);
     }
 
     public void ClearFields()

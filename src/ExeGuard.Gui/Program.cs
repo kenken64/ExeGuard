@@ -313,6 +313,25 @@ internal sealed class NoCopyPasswordTextBox : SkinTextBox
         PasswordChar = '*';
     }
 
+    public SkinButton VisibilityButton()
+    {
+        var button = new SkinButton { Name = Name + "VisibilityButton" };
+        void SetVisible(bool visible)
+        {
+            int caret = SelectionStart, length = SelectionLength;
+            PasswordChar = visible ? '\0' : '*';
+            Select(caret, length);
+            button.Text = visible ? "Hide" : "Show";
+            button.AccessibleName = button.Text + " passcode";
+        }
+        SetVisible(false);
+        button.Click += (_, _) => { SetVisible(PasswordChar != '\0'); Focus(); };
+        TextChanged += (_, _) => { if (TextLength == 0) SetVisible(false); };
+        EnabledChanged += (_, _) => { button.Enabled = Enabled; if (!Enabled) SetVisible(false); };
+        if (FindForm() is { } form) form.Deactivate += (_, _) => SetVisible(false);
+        return button;
+    }
+
     protected override void WndProc(ref Message m)
     {
         if (m.Msg is WM_COPY or WM_CUT)
@@ -338,6 +357,7 @@ internal static class Program
     {
         // Hidden elevated-helper mode (see PermissionHelper.Set).
         if (args is [StartupLock.BootArgument]) { Environment.ExitCode = StartupLock.Run(); return; }
+        if (args is [UpdateGuard.Command, var key, var nonce]) { Environment.ExitCode = UpdateGuard.Run(key, nonce); return; }
         if (args is ["--internal-acl", var mode, var file])
         {
             Environment.ExitCode = PermissionHelper.RunInternal(mode, file);
@@ -346,6 +366,12 @@ internal static class Program
 
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
+        if (args is ["--attempts", var target])
+        {
+            if (!PermissionHelper.IsElevated() || !StartupLock.Enrolled(target)) { Environment.ExitCode = 2; return; }
+            Application.Run(new HistoryForm(null, [target], target));
+            return;
+        }
         Application.Run(new MainForm());
     }
 }
@@ -360,11 +386,12 @@ internal sealed partial class MainForm : Form
         // --- Window chrome (on the metal bezel, above the LCD) ---
         var logo = new SkinLabel
         {
-            Text = "ExeGuard",
+            Name = "ProductVersionLabel",
+            Text = $"ExeGuard  v{ProductVersionText}",
             Font = new Font("Segoe UI", 17F, FontStyle.Bold | FontStyle.Italic),
             ForeColor = Color.FromArgb(217, 255, 112),
             Location = new Point(74, 4),
-            Size = new Size(260, 28)
+            Size = new Size(350, 29)
         };
         logo.MouseDown += OnTitleMouseDown;
         logo.MouseMove += OnTitleMouseMove;

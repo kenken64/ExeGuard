@@ -58,6 +58,7 @@ internal sealed record AppCatalog(int Version, string Salt, string PasswordHash,
 
 internal sealed class AppStore
 {
+    internal ActivityLog History { get; }
     private readonly string _folder;
     private readonly string _file;
     private const string Damaged = "The ExeGuard configuration is damaged or unsupported. Restore a valid config.json backup.";
@@ -67,6 +68,7 @@ internal sealed class AppStore
     {
         _folder = folder ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ExeGuard");
         _file = Path.Combine(_folder, "config.json");
+        History = new ActivityLog(Path.Combine(_folder, "activity.jsonl"));
     }
 
     public AppCatalog? Load()

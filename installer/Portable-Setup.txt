@@ -12,6 +12,15 @@ of ExeGuard runs from Program Files through Windows Task Scheduler at boot.
 The portable folder can move after setup. Each PC needs its own setup.
 The ZIP contains no registrations or passcodes.
 
+VALORANT updates
+Use Lock now and check for Updates blocked. When you want to patch, use
+Unlock, finish the update, close Riot Client and click Review update.
+Confirm the new file only if you trust the patch. It stays locked.
+
+History shows actions and timers. Enable monitoring for a selected file to
+request Windows auditing. Blocked attempts shows recorded execution denials.
+Some attempts may not produce a Windows event.
+
 Use a fixed NTFS drive. If a game update replaces an EXE, check the new
 file and register it again. Keep ExeGuard open for timer expiry. Owners
 and administrators can change permissions independently of ExeGuard.

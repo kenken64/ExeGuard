@@ -9,6 +9,7 @@
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="System.Diagnostics.EventLog" Version="10.0.16" />
     <Compile Include="../TimedSession.cs" />
     <Compile Include="../Access/*.cs" />
   </ItemGroup>

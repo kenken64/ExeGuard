@@ -9,16 +9,24 @@ internal static class Program
         try
         {
             if (args is [StartupLock.BootArgument]) return StartupLock.Run();
+            if (args is [UpdateGuard.Command, var key, var nonce]) return UpdateGuard.Run(key, nonce);
             if (args is ["--refresh-startup-lock"]) return StartupLock.RefreshWorker();
             if (args is ["--uninstall-startup-lock"]) return StartupLock.Uninstall();
             if (args is ["--internal-acl", var mode, var file]) return PermissionHelper.RunInternal(mode, file);
 
             if (args.Length == 0) { Usage(); return 0; }
             var command = args[0].ToLowerInvariant();
+            if (command == "--version") { Console.WriteLine(typeof(Program).Assembly.GetName().Version!.ToString(3)); return 0; }
+            if (command == "history" && args.Length <= 2)
+            {
+                PrintHistory(Store.History.History(args.Length == 2 ? Path.GetFullPath(args[1]) : null));
+                return 0;
+            }
             if (command is "allow" or "deny" && args.Length == 2)
             {
                 // Administrator recovery remains available with a missing or damaged catalog.
                 bool ok = PermissionHelper.Request(Path.GetFullPath(args[1]), command);
+                Store.History.Write(Path.GetFullPath(args[1]), $"Administrator {command}", ok ? "Confirmed" : "Failed");
                 Console.WriteLine($"{(ok ? "Confirmed" : "Failed")}: {args[1]} — {PermissionHelper.GetState(args[1])}");
                 return ok ? 0 : 1;
             }
@@ -35,6 +43,17 @@ internal static class Program
             if (catalog == null) throw new InvalidOperationException("No registration. Use ExeGuard register <path-to-exe>.");
             switch (command)
             {
+                case "monitor-on" or "monitor-off" or "attempts" when args.Length <= 2:
+                    var monitored = Select(catalog, args.ElementAtOrDefault(1));
+                    if (command == "attempts") { PrintHistory(AttemptAudit.Read(monitored.TargetPath)); return 0; }
+                    if (command == "monitor-on")
+                        Console.WriteLine("Enabling Windows File System failure auditing and a failed-execution audit rule for " + monitored.TargetPath);
+                    if (!PermissionHelper.Request(monitored.TargetPath, command))
+                        throw new InvalidOperationException("Could not confirm the monitoring change.");
+                    var change = command == "monitor-on" ? "Monitoring enabled" : "Monitoring disabled";
+                    Store.History.Write(monitored.TargetPath, change);
+                    Console.WriteLine(change);
+                    return 0;
                 case "status" when args.Length <= 2:
                     IEnumerable<RegisteredApp> targets = args.Length == 2 ? [Select(catalog, args[1])] : catalog.Applications;
                     Console.WriteLine($"{catalog.Applications.Length} registered EXE(s).");
@@ -47,7 +66,18 @@ internal static class Program
                         Console.WriteLine($"Target: {app.TargetPath}\nExpected SHA-256: {app.Sha256}\nIntegrity: {integrity}");
                         Console.WriteLine($"Execute permission: {PermissionHelper.GetState(app.TargetPath)}\nDuration: {app.Minutes} minutes");
                         Console.WriteLine($"Lock at Windows startup: {(StartupLock.Covers(app.TargetPath) ? "Enabled" : "Not verified")}");
+                        Console.WriteLine($"Blocked attempts: {(AttemptAudit.Configured(app.TargetPath) ? "Configured" : "Off")}");
+                        if (TimedSession.IsValorant(app.TargetPath))
+                            Console.WriteLine($"Update protection: {(UpdateGuard.Active(app.TargetPath) ? "Active" : "Not verified")}");
                     }
+                    return 0;
+                case "review-update" when args.Length <= 2:
+                    var game = Select(catalog, args.ElementAtOrDefault(1));
+                    Authenticate(catalog).ReviewUpdate(game.TargetPath, (before, after) =>
+                    {
+                        Console.Write($"{game.TargetPath}\nPrevious SHA-256: {before}\nCurrent SHA-256: {after}\nTrust the Riot update and keep it locked? [y/N] ");
+                        return string.Equals(Console.ReadLine(), "y", StringComparison.OrdinalIgnoreCase);
+                    });
                     return 0;
                 case "enable-startup-lock" when args.Length == 1:
                     var failedEnrollment = false;
@@ -116,6 +146,13 @@ internal static class Program
         catch (Exception ex) { Console.Error.WriteLine("Error: " + ex.Message); return 1; }
     }
 
+    private static void PrintHistory(Activity[] records)
+    {
+        if (records.Length == 0) Console.WriteLine("No matching activity.");
+        foreach (var item in records)
+            Console.WriteLine($"{item.Time:O}  {item.Action}  {item.Account}  {item.Path}  {item.Details}");
+    }
+
     private static AppAccess Authenticate(AppCatalog catalog) => new(Store, catalog, ReadSecret("Master passcode: "));
 
     private static RegisteredApp Select(AppCatalog catalog, string? path)
@@ -149,7 +186,11 @@ internal static class Program
         ExeGuard — one master passcode per Windows account
           ExeGuard register <path-to-exe>
           ExeGuard status [path-to-exe]
+          ExeGuard history [path-to-exe]
+          ExeGuard monitor-on|monitor-off [path-to-exe]
+          ExeGuard attempts [path-to-exe]  (administrator)
           ExeGuard enable-startup-lock  (enroll existing registrations)
+          ExeGuard review-update [path-to-exe]  (verify and lock a VALORANT update)
           ExeGuard run <minutes: 1..1440> [path-to-exe]
           ExeGuard lock|unlock|remove [path-to-exe]
           ExeGuard lock-all|unlock-all

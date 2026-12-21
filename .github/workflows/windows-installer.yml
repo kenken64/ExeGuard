@@ -24,6 +24,9 @@ jobs:
         run: dotnet publish src/HelloWorld/HelloWorld.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o publish-hello
       - name: Test startup recovery, registration upgrades and concurrent sessions
         run: dotnet run --project tests/MultiAppSmoke -c Release -- publish-hello/HelloWorld.exe
+      - name: Test the background worker with a simulated Riot update
+        shell: pwsh
+        run: ./tests/WindowsIntegration.ps1
       - name: Verify published executables exist
         shell: pwsh
         run: |

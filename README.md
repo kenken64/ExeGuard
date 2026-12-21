@@ -3,7 +3,7 @@
 ## Important security limitation
 This is a **launcher + NTFS permission-lock proof of concept**, NOT a Windows
 execution-blocking product. While a target is *locked*, standard Users cannot
-read/execute it directly (explicit Deny ACE), but: before registering (or after
+execute it directly. VALORANT stays readable for game verification. Before registering (or after
 any `allow`) the target runs normally when double-clicked; the file **owner and
 administrators can always change its ACLs back themselves** (e.g. Explorer →
 Properties → Security for a file in your own folder); a copy of the EXE made
@@ -91,6 +91,48 @@ Simply closing and reopening ExeGuard does not end a manual unlock.
   `ExeGuard --uninstall-startup-lock` from an administrator console to
   remove the machine-wide startup feature.
 
+## VALORANT updates and repairs
+
+Use the current GUI on the PC with the game installed. Open it under the
+original Windows account, close Riot Client and click **Lock now** on
+the registered shipping EXE. Check for **Updates blocked** in Access
+controls. Use **Refresh** after any cancellation. If Riot already replaced
+the EXE, use **Review update** instead.
+
+- The background task holds the registered game file open for reading only.
+  Normal writes, replacement and deletion fail while locked and during
+  a timed run. Riot Client can still read the file. The task runs outside
+  the GUI and startup recovery requests a fresh handle at boot.
+- To install a patch, use **Unlock** with the master passcode, let Riot
+  finish the update, exit Riot Client, then click **Review update**.
+  ExeGuard locks the current file before asking you to approve the new
+  SHA-256. Only approve updates you trust. Declining keeps the old hash
+  and the file locked. The CLI equivalent is `ExeGuard review-update`.
+- This is a file lock. A different path, a separate copy, an administrator,
+  a stopped task or a replacement before startup recovery can bypass it.
+  A replacement may be runnable until locked. An interrupted repair may
+  need to finish with the file unlocked. No AppLocker policy is installed.
+
+## Activity history
+
+**History** shows recent ExeGuard actions by time, file and Windows account.
+The CLI supports `ExeGuard history [path-to-exe]`. Actions are stored locally in
+%LOCALAPPDATA%\ExeGuard\activity.jsonl. Boot and worker events are stored
+in %ProgramFiles%\ExeGuard Startup\startup.jsonl. Each log rotates at 1 MiB
+and retains one previous file. No passcodes are logged.
+
+For direct attempts, select the file in **History**, click **Enable monitoring**
+and approve Windows elevation. This enables PC-wide File System failure
+auditing and adds a failed-execute audit rule on the selected file. Other
+existing audit rules may also produce Windows events. **Blocked attempts**
+opens an administrator view of matching Windows Security 4656 failure
+events. It shows up to 500 matches from the latest 10,000 failures.
+The CLI supports monitor-on, monitor-off and attempts (administrator).
+Windows can deny a launch before emitting a matching event. A denied
+execute request can come from software, so it does not prove a person
+clicked Play. Stop monitoring removes the rule added by ExeGuard and
+leaves machine audit policy and historical events in place.
+
 ## Timed access for VALORANT
 
 Select your existing registration for `VALORANT-Win64-Shipping.exe` in the list.
@@ -124,7 +166,8 @@ Open **ExeGuard** from the Start menu or run the standalone `ExeGuardGui.exe`.
    the second row and repeat with its own duration. The **Time left** column
    shows each countdown. ExeGuard saves the last duration used per EXE.
 
-Passcode fields block copying and cutting and clear on submission. Approve
+Use **Show** or **Hide** beside any passcode field. Fields block copying
+and cutting, re-mask on focus leaving the window and clear on submission. Approve
 the Windows administrator prompt for each permission change. Check the log
 and **Refresh** after any cancellation. A failed operation on one EXE does
 not undo successful operations on other files.
@@ -172,8 +215,10 @@ An old version can overwrite the list if you register through it.
   affected EXE before replacing a damaged or unusable configuration.
 
 ## Execute-permission lock and the Windows admin prompt
-Registering a target also **locks** it: ExeGuard adds an explicit `Deny RX`
-(read+execute) ACE for `BUILTIN\Users` on the EXE (NTFS only, via `icacls`).
+Registering a target also **locks** it. ExeGuard denies execution and data
+reads to BUILTIN\Users on ordinary EXEs and denies execution on VALORANT.
+The lock leaves permission and attribute checks available. Legacy RX
+denials are migrated by the administrator helper.
 While locked, double-clicking the EXE as a standard user fails with
 "Access is denied". **Run** and **Unlock** request access after verifying
 the ExeGuard passcode. When elevation is needed, ExeGuard relaunches a hidden

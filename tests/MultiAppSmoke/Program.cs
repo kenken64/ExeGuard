@@ -14,12 +14,22 @@ static void Reject<T>(Action action, string label) where T : Exception
     throw new Exception($"Expected rejection: {label}");
 }
 
+static void RejectWrite(Action write, string label)
+{
+    try { write(); }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+    { Console.WriteLine($"PASS {label}"); return; }
+    throw new Exception($"Expected Windows to block {label}");
+}
+
 if (args.Length != 1 || !File.Exists(args[0])) throw new ArgumentException("Supply the published HelloWorld.exe.");
 var folder = Directory.CreateTempSubdirectory("ExeGuardMultiSmoke-").FullName;
 var config = Path.Combine(folder, "config.json");
 var store = new AppStore(folder);
 var first = Path.Combine(folder, "HelloWorld.exe");
 var second = Path.Combine(folder, "HelloWorld2.exe");
+var game = Path.Combine(folder, "VALORANT-Win64-Shipping.exe");
+var patch = Path.Combine(folder, "game-update.tmp");
 var pass = Guid.NewGuid().ToString("N");
 var replacement = Guid.NewGuid().ToString("N");
 bool decline = false;
@@ -27,8 +37,9 @@ var enrolled = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 bool SetPermission(string path, bool allow)
 {
     // Only change ACLs on disposable copies owned by this test account.
-    if (path != first && path != second) throw new InvalidOperationException("Unexpected test path.");
-    if (decline || PermissionHelper.RunIcacls(path, allow) != 0) return false;
+    if (path != first && path != second && path != game) throw new InvalidOperationException("Unexpected test path.");
+    if (decline) return false;
+    StartupTarget.Capture(path).ApplyLock(!allow);
     enrolled.Add(path);
     return true;
 }
@@ -47,6 +58,19 @@ try
     File.Copy(args[0], first);
     File.Copy(args[0], second);
     var target = StartupTarget.Capture(first);
+    string failure = $"""
+        <Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+        <System><EventID>4656</EventID><Keywords>0x8010000000000000</Keywords>
+        <TimeCreated SystemTime="2026-01-02T00:00:00Z"/><EventRecordID>12</EventRecordID></System>
+        <EventData><Data Name="ObjectType">File</Data><Data Name="ObjectName">{System.Security.SecurityElement.Escape(first)}</Data>
+        <Data Name="AccessMask">0x1200a0</Data><Data Name="SubjectUserName">tester</Data>
+        <Data Name="ProcessName">C:\Windows\explorer.exe</Data></EventData></Event>
+        """;
+    Check(AttemptAudit.ParseDenied(failure, first) is { Account: "tester", Action: "Execution denied" } &&
+          AttemptAudit.ParseDenied(failure, second) == null &&
+          AttemptAudit.ParseDenied(failure.Replace("0x1200a0", "0x120089"), first) == null &&
+          AttemptAudit.ParseDenied(failure.Replace("0x8010", "0x8020"), first) == null,
+          "only report failed execute requests for the exact EXE");
     Check(SetPermission(first, true), "prepare direct access");
     dynamic scheduler = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service", true)!)!;
     scheduler.Connect();
@@ -59,9 +83,29 @@ try
     Check(StartupLock.Recover(["{}", "malformed", JsonSerializer.Serialize(target)], Console.WriteLine) == 2,
         "continue after bad startup records and report failures");
     Check(AppAccess.IsLocked(first) && StartupTarget.Capture(first) == target, "boot lock denies Users RX");
+    var denyRules = new FileInfo(first).GetAccessControl().GetAccessRules(true, false,
+        typeof(System.Security.Principal.SecurityIdentifier)).Cast<System.Security.AccessControl.FileSystemAccessRule>();
+    Check(denyRules.Any(r => r.AccessControlType == System.Security.AccessControl.AccessControlType.Deny &&
+        r.FileSystemRights == (System.Security.AccessControl.FileSystemRights.ReadData |
+                               System.Security.AccessControl.FileSystemRights.ExecuteFile)),
+        "deny data and execution while preserving permission checks");
     Reject<UnauthorizedAccessException>(() => File.OpenRead(first).Dispose(), "boot lock blocks reading");
     target.Relock();
     Check(SetPermission(first, true) && !AppAccess.IsLocked(first), "normal unlock after repeated boot lock");
+    using (var legacyLock = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+        Path.Combine(Environment.SystemDirectory, "icacls.exe"))
+        { ArgumentList = { first, "/deny", "*S-1-5-32-545:(RX)" }, UseShellExecute = false, CreateNoWindow = true })!)
+    {
+        legacyLock.WaitForExit();
+        Check(legacyLock.ExitCode == 0, "prepare full legacy icacls RX denial");
+    }
+    var legacyFile = new FileInfo(first);
+    var legacyAcl = legacyFile.GetAccessControl();
+    StartupTarget.UpdateRules(legacyAcl, locked: true, riot: false);
+    legacyFile.SetAccessControl(legacyAcl);
+    Check(AppAccess.IsLocked(first), "convert legacy deny without opening access");
+    target.ApplyLock(false);
+    Check(!AppAccess.IsLocked(first) && RegisteredApp.HashFile(first).Length == 64, "remove old synchronized deny on unlock");
     Reject<InvalidDataException>(() => (target with { TargetPath = second }).Relock(), "refuse a different file with identical bytes");
     Check(!AppAccess.IsLocked(second), "leave replacement permissions intact");
     var master = AppCatalog.Create(pass, []);
@@ -143,16 +187,47 @@ try
     Open(pass).Remove(second, confirmMissing: true);
     Check(store.Load()!.Applications.Single().TargetPath == first && enrolled.SetEquals([first]),
         "forget missing EXE and its startup lock without losing other apps");
+    var history = store.History.Read(first).ToArray();
+    Check(history.All(row => row.Path == first) && history.Any(row => row.Action == "Timer started") &&
+          history.Any(row => row.Action == "Timer ended") && history.Any(row => row.Action == "Locked") &&
+          history.Any(row => row.Action == "Unlocked"), "durable per-file history includes access and timer changes");
+    string journal = File.ReadAllText(Path.Combine(folder, "activity.jsonl"));
+    Check(!journal.Contains(pass) && !journal.Contains(replacement), "activity never includes passcodes");
+    File.WriteAllText(game, "old game");
+    File.WriteAllText(patch, "new game");
+    Open(pass).Register(game);
+    var original = StartupTarget.Capture(game);
+    using (original.HoldForUpdates())
+    {
+        Check(AppAccess.IsLocked(game) && File.ReadAllText(game) == "old game", "Riot can verify the locked game");
+        RejectWrite(() => File.Move(patch, game, true), "deny replacement while locked");
+        RejectWrite(() => File.WriteAllText(game, "patch"), "deny in-place updates while locked");
+        RejectWrite(() => File.Delete(game), "deny deletion while locked");
+    }
+    Open(pass).SetAccess(game, true);
+    File.Move(patch, game, true);
+    Check(StartupTarget.Capture(game) != original, "manual unlock permits file replacement");
+    Reject<InvalidDataException>(() => Open(pass).SetAccess(game, true), "lock changed game pending approval");
+    var previous = store.Load()!.Find(game);
+    Open(pass).ReviewUpdate(game, (_, _) => false);
+    Check(AppAccess.IsLocked(game) && store.Load()!.Find(game) == previous, "decline keeps prior registration and lock");
+    Open(pass).ReviewUpdate(game, (oldHash, newHash) => oldHash != newHash);
+    Check(AppAccess.IsLocked(game) && store.Load()!.Find(game).MatchesFile(), "approve new version without leaving it open");
+    Open(pass).SetAccess(game, true);
+    File.WriteAllText(game, "in-place patch");
+    Open(pass).ReviewUpdate(game, (_, _) => true);
+    Check(AppAccess.IsLocked(game) && store.Load()!.Find(game).MatchesFile(), "approve an in-place patch");
 }
 finally
 {
     decline = false;
-    foreach (var path in new[] { first, second })
+    foreach (var path in new[] { first, second, game, patch })
     {
         if (!File.Exists(path)) continue;
-        SetPermission(path, true);
+        PermissionHelper.RunIcacls(path, true);
         File.Delete(path);
     }
     File.Delete(config);
+    File.Delete(Path.Combine(folder, "activity.jsonl"));
     Directory.Delete(folder);
 }

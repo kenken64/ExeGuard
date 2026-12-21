@@ -1,5 +1,6 @@
 internal sealed partial class MainForm
 {
+    private static readonly string ProductVersionText = typeof(MainForm).Assembly.GetName().Version!.ToString(3);
     private readonly AppStore _store;
     private AppCatalog? _catalog;
     private bool _busy, _refreshing, _allowClose;
@@ -40,6 +41,7 @@ internal sealed partial class MainForm
     private readonly SkinButton _unlock = new() { Text = "Unlock", Name = "UnlockButton" };
     private readonly SkinButton _lock = new() { Text = "Lock now", Name = "LockNowButton" };
     private readonly SkinButton _remove = new() { Text = "Remove", Name = "RemoveButton" };
+    private readonly SkinButton _review = new() { Text = "Review update", Name = "ReviewUpdateButton" };
 
     private sealed class ActiveRun(RunningApp app)
     {
@@ -56,7 +58,7 @@ internal sealed partial class MainForm
     internal MainForm(AppStore store)
     {
         _store = store;
-        Text = "ExeGuard (launcher-only)";
+        Text = $"ExeGuard v{ProductVersionText}";
         Icon = new Icon(typeof(MainForm), "ExeGuard.ico");
         Font = new Font("Segoe UI", 9F);
         FormBorderStyle = FormBorderStyle.None;
@@ -95,7 +97,8 @@ internal sealed partial class MainForm
         };
         Place(selected, 12, 310, 640, 142);
         Place(new SkinLabel { Text = "Master passcode" }, 13, 28, 115, 22, selected);
-        Place(_passcode, 133, 26, 282, 24, selected);
+        Place(_passcode, 133, 26, 215, 24, selected);
+        Place(_passcode.VisibilityButton(), 354, 22, 70, 30, selected);
         Place(new SkinLabel { Text = "Minutes" }, 448, 28, 72, 22, selected);
         Place(_minutes, 525, 26, 101, 24, selected);
         Place(_run, 12, 61, 111, 31, selected);
@@ -104,13 +107,28 @@ internal sealed partial class MainForm
         Place(_lock, 374, 61, 113, 31, selected);
         Place(_remove, 511, 61, 115, 31, selected);
         _hint.Font = Font;
-        Place(_hint, 13, 103, 613, 33, selected);
-        Place(_log, 12, 462, 640, 101);
+        Place(_hint, 13, 100, 613, 39, selected);
+        Place(_review, 482, 100, 144, 32, selected);
+        Place(_log, 12, 462, 640, 94);
+        var history = new SkinButton { Text = "History", Name = "HistoryButton" };
+        Place(history, 538, 563, 114, 31);
+        history.Click += (_, _) =>
+        {
+            _passcode.Clear();
+            var viewer = new HistoryForm(_store.History, Apps.Select(a => a.TargetPath), Selected?.TargetPath);
+            history.Enabled = false;
+            viewer.FormClosed += (_, _) =>
+            {
+                history.Enabled = true;
+                if (!Disposing && !_busy) Reload();
+            };
+            viewer.Show(this);
+        };
         Place(new SkinLabel
         {
-            Text = "Windows may ask for approval. File owners and administrators can change permissions.",
+            Text = "Windows may ask for approval. Owners and admins can change permissions.",
             ForeColor = Color.FromArgb(255, 222, 108), Font = Font
-        }, 15, 575, 637, 21);
+        }, 15, 570, 520, 24);
 
         _add.Click += OnAdd;
         _refresh.Click += (_, _) => { _passcode.Clear(); Reload(); };
@@ -122,6 +140,7 @@ internal sealed partial class MainForm
         _unlockAll.Click += async (_, _) => await WithAccessAsync(Command.UnlockAll);
         _lockAll.Click += async (_, _) => await WithAccessAsync(Command.LockAll);
         _remove.Click += async (_, _) => await WithAccessAsync(Command.Remove);
+        _review.Click += async (_, _) => await WithAccessAsync(Command.Review);
         _apps.CurrentCellChanged += (_, _) => { if (!_refreshing) SelectApp(); };
         _minutes.ValueChanged += (_, _) =>
         {
@@ -243,6 +262,10 @@ internal sealed partial class MainForm
         var selected = Selected;
         ActiveRun? run = selected == null ? null : _running.GetValueOrDefault(selected.TargetPath);
         bool idle = !_busy && selected != null && run == null;
+        bool game = selected != null && TimedSession.IsValorant(selected.TargetPath);
+        _review.Visible = game;
+        _review.Enabled = game && idle;
+        _hint.Width = game ? 460 : 613;
         _apps.Enabled = _refresh.Enabled = !_busy;
         _change.Enabled = _passcode.Enabled = !_busy && _catalog != null;
         _lockAll.Enabled = _unlockAll.Enabled = !_busy && Apps.Length != 0;
@@ -253,7 +276,10 @@ internal sealed partial class MainForm
             : run?.Relocking == true ? "Restoring the lock. Approve the Windows prompt if asked."
             : run?.App.Session.UsesRiotClient == true ? "Click Play in Riot Client. Keep ExeGuard open until the timer ends."
             : run != null ? "This timer is active. Select another application to start a separate timer."
-            : TimedSession.IsValorant(selected.TargetPath) ? "Run starts timed access. Click Play in Riot Client when the countdown starts."
+            : game && UpdateGuard.Active(selected.TargetPath) ? "Updates blocked. Unlock for a Riot patch, then choose Review update to lock the repaired EXE."
+            : game && StartupLock.Enrolled(selected.TargetPath) && !StartupLock.MatchesTarget(selected.TargetPath)
+                ? "File changed or inaccessible. Close Riot Client and review the update. Protection is unconfirmed."
+            : game ? "Updates are not blocked. Use Lock now to protect the EXE or Review update after patching."
             : "Run starts a timer. Unlock lasts until you lock the EXE or Windows restarts.";
     }
 
@@ -307,7 +333,7 @@ internal sealed partial class MainForm
         MessageBox.Show(this, message, "ExeGuard", MessageBoxButtons.OK, MessageBoxIcon.Error);
     }
 
-    private enum Command { Register, Change, Remove, Lock, Unlock, LockAll, UnlockAll, Run }
+    private enum Command { Register, Change, Remove, Lock, Unlock, LockAll, UnlockAll, Run, Review }
 
     private async void OnAdd(object? sender, EventArgs e)
     {
@@ -371,6 +397,17 @@ internal sealed partial class MainForm
                 case Command.Change:
                     await Task.Run(() => access.ChangePasscode(replacement!));
                     AppendLog("Master passcode updated for all applications.");
+                    break;
+                case Command.Review:
+                    string game = selected!.TargetPath;
+                    AppendLog("Locking the game before checking the update. Approve the Windows prompt.");
+                    bool accepted = false;
+                    await Task.Run(() => access.ReviewUpdate(game, (before, after) =>
+                        (bool)Invoke(() => accepted = MessageBox.Show(this,
+                            $"Only approve a patch you installed through Riot Client.\n\n{game}\n\nPrevious SHA-256\n{before}\n\nCurrent SHA-256\n{after}\n\nTrust this version and keep it locked?",
+                            "Review VALORANT update", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+                            MessageBoxDefaultButton.Button2) == DialogResult.Yes)));
+                    AppendLog(accepted ? "Updated registration saved. VALORANT is locked." : "Update declined. VALORANT stays locked.");
                     break;
                 case Command.Remove:
                     string path = selected!.TargetPath;

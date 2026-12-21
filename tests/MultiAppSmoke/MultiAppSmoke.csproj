@@ -6,6 +6,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="System.Diagnostics.EventLog" Version="10.0.16" />
     <Compile Include="../../src/Access/*.cs" />
     <Compile Include="../../src/TimedSession.cs" />
   </ItemGroup>
